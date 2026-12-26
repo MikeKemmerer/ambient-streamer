@@ -158,6 +158,15 @@ The directory lists only what the relay says is publishing, never the YouTube
 program feed, and never the operator preview. It needs no token, exactly as the
 HLS port never did.
 
+The same on-air feeds are also advertised over **UPnP/DLNA**, so they appear by
+themselves in VLC's *Local Network* list, Kodi and TV media-server sources. The
+`upnp` service advertises a media server only while at least one feed is on air
+and withdraws it when the last one goes off. It reads nothing but the public
+directory, so it needs `AMBIENT_HLS_BIND` set to a LAN address — at the loopback
+default nothing is playable from the LAN, and it advertises nothing. It runs on
+the host network because SSDP is multicast, with no secrets, no mounts and no
+Docker socket.
+
 A channel without `youtube` **cannot** reach YouTube even with a stream key
 stored: the compositor never publishes that relay path, so the publisher hook —
 the only thing that talks to YouTube — has nothing to fire on. Verified with a
@@ -194,6 +203,7 @@ docker compose --project-name ambient-lofi \
 | Change | How | Measured cost |
 |--------|-----|---------------|
 | Add/remove/reorder tracks | edit `config.yaml` or `PUT /api/channels/<ch>/playlist`, recompile; Liquidsoap reloads | 0 s |
+| Follow a Plex playlist, or a change made in Plex | `PUT /api/channels/<ch>/plex`; then automatic re-sync — see below | 0 s |
 | Add/remove/reorder images | edit `config.yaml` or `PUT /api/channels/<ch>/images`, recompile; producer reloads between slides | 0 s, FFmpeg PID unchanged |
 | Next track | `POST /api/channels/<ch>/skip` | 0 s, composer never notices |
 | Play one chosen track | `POST /api/channels/<ch>/play` — a request queue in front of the playlist | 0 s, composer never notices |
@@ -208,6 +218,23 @@ docker compose --project-name ambient-lofi \
 Globs and empty selection lists are watched, so dropping a file into a watched folder updates
 the stream. Explicit path lists are deliberately not watched — the operator asked for exactly
 those files.
+
+### Channels from Plex playlists
+
+A channel's audio can follow an audio playlist on your Plex server — yours, a Plex Home
+profile's, or a shared user's. Set `PLEX_URL` and the server **owner's** `PLEX_TOKEN` in `.env`
+(see `.env.example`), then pick the user and playlist when creating the channel, or later from
+its Audio tab (`PUT /api/channels/<ch>/plex`).
+
+- Tracks are **copied** into `channels/<ch>/audio/plex/`, so the stream never depends on Plex
+  being awake, and no Plex token ever reaches Liquidsoap, a playlist file or the browser.
+- **Plex is the source of truth.** Every `plex.sync_minutes` (default 60), tracks added,
+  removed or reordered in Plex follow here; only new tracks are downloaded. A sync that finds
+  the playlist empty or Plex unreachable changes nothing, so the channel keeps playing.
+- **Playlist order or shuffle** is the channel's choice (`audio.shuffle`), and survives syncs.
+- While a channel follows Plex its track list is read-only here; detach to edit it by hand.
+
+Details: [docs/api-reference.md](docs/api-reference.md#plex).
 
 ## Capacity
 

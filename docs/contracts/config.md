@@ -64,7 +64,14 @@ relay:
   rtmp: rtmp://mediamtx:1935
   hls: http://mediamtx:8888
   icecast: http://icecast:8081
+
+plex:                       # optional; see "Plex-sourced channels" below
+  sync_minutes: 60          # re-sync interval per Plex channel, >= 5
+  max_tracks: 2000          # tracks copied per playlist, at most
 ```
+
+`PLEX_URL` and `PLEX_TOKEN` (the Plex server and its **owner's** token) live in
+`.env`, never here: YAML is served to the browser.
 
 ### Encoder probing is not optional
 
@@ -153,7 +160,30 @@ bumpers:
 schedule:
   timezone: UTC
   rules: []                  # see preset.md
+
+plex: null                   # or a Plex source; see below
 ```
+
+### Plex-sourced channels
+
+A channel may follow one Plex audio playlist. The block is written by the API,
+not by hand:
+
+```yaml
+plex:
+  user_id: null              # null = the Plex server owner; else a Plex account id
+  user: "Owner Example"      # display only, refreshed on each sync
+  playlist: "12345"          # the playlist's ratingKey
+  title: "Evening Calm"      # display only, refreshed on each sync
+```
+
+While `plex` is set, Plex owns `audio.tracks`: each sync rewrites it to the
+exact ordered list of files copied into `channels/<name>/audio/plex/`, and the
+API refuses any other change to it (`409 plex_managed`). `audio.shuffle` stays
+the operator's: off plays in Plex playlist order, on shuffles each written
+playlist. A sync that finds the playlist empty, or nothing copyable, fails and
+leaves `audio.tracks` untouched, so a Plex outage never empties a channel.
+Removing the block (detach) keeps the files and the current list.
 
 ## Validation
 

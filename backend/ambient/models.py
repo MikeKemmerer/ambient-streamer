@@ -210,6 +210,15 @@ class Uploads(StrictModel):
         return self
 
 
+class PlexSettings(StrictModel):
+    """How often Plex-sourced channels are re-synced, and how much they may copy."""
+
+    sync_minutes: float = Field(60.0, ge=5)
+    # A smart playlist like "All Music" can hold tens of thousands of tracks;
+    # copying all of them would fill the disk the stream runs from.
+    max_tracks: int = Field(2000, ge=1)
+
+
 class AmbientConfig(StrictModel):
     version: Literal[1] = 1
     defaults: Defaults = Field(default_factory=Defaults)
@@ -219,6 +228,7 @@ class AmbientConfig(StrictModel):
     relay: Relay = Field(default_factory=Relay)
     watchdog: WatchdogSettings = Field(default_factory=WatchdogSettings)
     uploads: Uploads = Field(default_factory=Uploads)
+    plex: PlexSettings = Field(default_factory=PlexSettings)
 
 
 # --------------------------------------------------------------------------
@@ -315,6 +325,21 @@ class Schedule(StrictModel):
         return value
 
 
+class PlexSource(StrictModel):
+    """A Plex playlist that owns this channel's `audio.tracks`.
+
+    Identified by the server's playlist ratingKey and the Plex user who owns it.
+    `user` and `title` are display copies refreshed on every sync; no credential
+    ever lives here, because this file is served to the browser.
+    """
+
+    # None is the server owner; anyone else is their plex.tv account id.
+    user_id: int | None = None
+    user: str = ""
+    playlist: str = Field(..., pattern=r"^[0-9]{1,12}$")
+    title: str = ""
+
+
 class ChannelConfig(StrictModel):
     version: Literal[1] = 1
     name: str
@@ -326,6 +351,7 @@ class ChannelConfig(StrictModel):
     preset: str | None = None
     bumpers: Bumpers = Field(default_factory=Bumpers)
     schedule: Schedule = Field(default_factory=Schedule)
+    plex: PlexSource | None = None
 
     @field_validator("name")
     @classmethod
@@ -369,6 +395,11 @@ class GlobalEnv(EnvModel):
     default_encoder: Encoder | None = Field(None, alias="AMBIENT_DEFAULT_ENCODER")
     default_resolution: Resolution | None = Field(None, alias="AMBIENT_DEFAULT_RESOLUTION")
     default_fps: int | None = Field(None, alias="AMBIENT_DEFAULT_FPS", ge=1, le=60)
+    # The Plex server whose playlists can become channels, and its owner's token.
+    # The owner token also yields every other user's server token, which is
+    # what lets a channel follow anyone's playlist; treat it like the API token.
+    plex_url: str = Field("", alias="PLEX_URL")
+    plex_token: SecretStr = Field(SecretStr(""), alias="PLEX_TOKEN")
 
 
 class ChannelEnv(EnvModel):

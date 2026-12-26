@@ -72,6 +72,8 @@ network — keeping the relay and the ZMQ control sockets off the LAN is the poi
 | 1935 | MediaMTX RTMP ingest | no | `AMBIENT_RTMP_PORT` |
 | 8888 | MediaMTX HLS | no | `AMBIENT_HLS_PORT` |
 | 9997 | MediaMTX control API | no | fixed |
+| 8889 | UPnP device description + ContentDirectory (`upnp` service) | **yes** — host network, bound to the LAN address only | `AMBIENT_UPNP_PORT` |
+| 1900/udp | SSDP discovery (`upnp` service) | **yes** — host network, shared with any other UPnP server on the host | fixed |
 | 1234 | Liquidsoap telnet | no — container-internal only | `LIQ_TELNET_PORT` |
 | 5555 | ZMQ filter control | no — bound to `127.0.0.1` **inside** the composer's namespace | `ZMQ_BIND_HOST` / `ZMQ_BIND_PORT` |
 

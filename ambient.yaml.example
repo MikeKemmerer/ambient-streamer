@@ -71,3 +71,12 @@ watchdog:
   stall_seconds: 15
 
   restart_backoff_seconds: [5, 15, 45, 120, 300]
+
+# Channels that follow a Plex playlist. The server and its owner's token are
+# PLEX_URL / PLEX_TOKEN in .env, never here.
+plex:
+  # How often each Plex channel is re-synced. Plex is the source of truth:
+  # tracks added, removed or reordered there follow here on the next sync.
+  sync_minutes: 60
+  # Tracks copied per playlist, at most.
+  max_tracks: 2000

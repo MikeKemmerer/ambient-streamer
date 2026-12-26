@@ -142,6 +142,11 @@ Common `error` tokens: `unauthorized`, `forbidden`, `unknown_channel`, `invalid_
 | POST | `/api/media/profiles` | **extension** — color extraction |
 | GET / PUT | `/api/channels/{name}/playlist` | contract |
 | GET / PUT | `/api/channels/{name}/images` | contract |
+| GET | `/api/plex` | **extension** — Plex connection status |
+| GET | `/api/plex/users` | **extension** — everyone with access to the Plex server |
+| GET | `/api/plex/users/{user}/playlists` | **extension** — that user's audio playlists |
+| GET / PUT / DELETE | `/api/channels/{name}/plex` | **extension** — follow / stop following a Plex playlist |
+| POST | `/api/channels/{name}/plex/sync` | **extension** — sync now |
 | GET | `/api/channels/{name}/soundboard` | **extension** — playable effects |
 | GET | `/api/channels/{name}/soundboard/preview` | **extension** — browser-only audio |
 | POST | `/api/channels/{name}/soundboard/play` | **extension** — overlay one effect |
@@ -567,6 +572,97 @@ schedule and the producer rescans `images.list` between slides — **no restart,
 `fade_seconds`; `PUT .../playlist` accepts `shuffle` and `crossfade_seconds`. The image timing
 values are persisted but do not currently reach the producer — see
 [quickstart.md §11](quickstart.md#11-known-gaps-that-will-surprise-you).
+
+For a channel that follows a Plex playlist, `tracks` belongs to Plex: a `PUT` that changes it
+is `409 plex_managed`. Sending the current `tracks` unchanged with `shuffle` is how to switch
+between Plex playlist order and shuffle.
+
+---
+
+## Plex
+
+A channel can follow one audio playlist of **any user** with access to the configured Plex
+server — the owner, managed Plex Home profiles (PIN-protected ones included) and shared users.
+Its tracks are copied into `channels/<name>/audio/plex/` and kept in step every
+`plex.sync_minutes`. Configure `PLEX_URL` and the server owner's `PLEX_TOKEN` in `.env`;
+without them every route below except `GET /api/plex` is `409 plex_not_configured`.
+
+**No response ever contains a token.** Users are identified by Plex account id; the owner's id
+is `null`, written `owner` in a path.
+
+| Error | Status |
+|---|---|
+| `plex_not_configured` | 409 |
+| `plex_not_found` — no such user, or the playlist is not an audio playlist that user can see | 404 |
+| `plex_unreachable` — the server or plex.tv did not answer | 502 |
+| `not_plex_channel` | 409 |
+
+### `GET /api/plex`
+
+```json
+{ "configured": true, "reachable": true, "server": "Media Server", "version": "1.43.6",
+  "sync_minutes": 60, "max_tracks": 2000 }
+```
+
+### `GET /api/plex/users`
+
+The owner first, then Home profiles, then shared users.
+
+```json
+{ "users": [
+  { "id": null, "name": "Owner Example", "owner": true, "home": true, "managed": false },
+  { "id": 22, "name": "Jordan Example", "owner": false, "home": false, "managed": false }
+] }
+```
+
+### `GET /api/plex/users/{user}/playlists`
+
+`{user}` is `owner` or an id from the list above.
+
+```json
+{ "user_id": 22, "playlists": [
+  { "key": "12345", "title": "Evening Calm", "tracks": 18, "smart": false, "duration_ms": 4380000 }
+] }
+```
+
+### `GET /api/channels/{name}/plex`
+
+```json
+{
+  "channel": "lofi",
+  "source": { "user_id": 22, "user": "Jordan Example", "playlist": "12345", "title": "Evening Calm" },
+  "shuffle": false,
+  "syncing": false,
+  "status": { "state": "ok", "finished_at": "2026-01-01T12:00:00Z", "tracks": 18, "total": 18,
+              "downloaded": 2, "removed": 1, "skipped": 0, "warnings": [], "error": "" }
+}
+```
+
+`state` is `running`, `ok`, `partial` (some tracks skipped — see `warnings`) or `failed`
+(`error`; the channel keeps its previous tracks).
+
+### `PUT /api/channels/{name}/plex`
+
+`202`. Follow a playlist and start a sync. `shuffle` is optional and sets `audio.shuffle`.
+
+```json
+{ "user_id": 22, "playlist": "12345", "shuffle": false }
+```
+
+`POST /api/channels` accepts the same object as `plex` to create a channel that follows a
+playlist from the start.
+
+### `DELETE /api/channels/{name}/plex`
+
+Stop following. The copied files and the current track list stay; tracks become editable again.
+
+### `POST /api/channels/{name}/plex/sync`
+
+`202`. Sync now. Progress arrives as `job.progress` events with `"job": "plex:<name>"` and a
+`status` of `running`, then `ok` / `partial` / `failed`.
+
+A sync replaces `playlist.m3u` atomically, exactly like a `PUT .../playlist`: Liquidsoap
+picks it up at the next track boundary, with nothing restarted.
 
 ---
 

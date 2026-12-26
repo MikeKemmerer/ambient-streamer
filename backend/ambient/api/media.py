@@ -45,6 +45,7 @@ from ..uploads import (
     relative_dir,
 )
 from .deps import Authed, recompile, save_channel_config, write_list
+from .plex import refuse_managed_tracks
 
 router = APIRouter(prefix="/api", tags=["media"])
 
@@ -414,6 +415,7 @@ async def get_playlist(name: str, state: AppState = Authed) -> dict[str, Any]:
 async def put_playlist(name: str, body: PlaylistBody, state: AppState = Authed) -> dict[str, Any]:
     channel = state.channel(name, resolve_media=False)
     tracks = _entries(body.tracks)
+    refuse_managed_tracks(channel.config, tracks)
     _validate(state, channel.directory, tracks, MediaKind.AUDIO)
 
     data = channel.config.model_dump(mode="json")

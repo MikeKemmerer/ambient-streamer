@@ -64,6 +64,7 @@ channels/*/bumpers/*
 /.release-backups/
 channels/*/profiles/
 channels/*/playlist.m3u
+channels/*/plex-sync.json
 channels/*/images.list
 channels/*/docker-compose.yml
 common/profiles/

@@ -52,6 +52,7 @@ from .config import (
 from .compile import compile_channel
 from .events import EventHub
 from .media import MediaError
+from .plex import PlexSync
 from .presets import ColorRamp, PresetError
 from .scheduler import ChannelSchedule, Scheduler
 from .supervisor import ChannelBusy, Supervisor, SupervisorError
@@ -105,6 +106,7 @@ class AppState:
     color_mode_tasks: dict[str, asyncio.Task[None]] = field(default_factory=dict)
     visualization_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     relay_blocked_until: float = 0.0
+    plex: PlexSync | None = None
 
     def visualization_lock(self, name: str) -> asyncio.Lock:
         return self.visualization_locks.setdefault(name, asyncio.Lock())
@@ -307,6 +309,8 @@ def build_state(root: Path) -> AppState:
     # The scheduler reads and writes the state it lives in, so it is wired here.
     scheduler.discover = state.schedules
     scheduler.apply = _preset_applier(state)
+    # A lambda, not the object: `reload()` replaces the workspace after a .env edit.
+    state.plex = PlexSync(workspace=lambda: state.workspace, events=events)
     return state
 
 
@@ -357,7 +361,17 @@ def mount_frontend(app: FastAPI, directory: Path) -> bool:
 
 
 def create_app(root: Path | str | None = None) -> FastAPI:
-    from .api import bumpers, channels, directory, looks, media, preview, soundboard, system
+    from .api import (
+        bumpers,
+        channels,
+        directory,
+        looks,
+        media,
+        plex,
+        preview,
+        soundboard,
+        system,
+    )
 
     resolved_root = repo_root(root)
 
@@ -368,6 +382,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         tasks = [
             state.watchdog.start(state.names),
             state.scheduler.start(),
+            state.plex.start(),
             asyncio.create_task(_cpu_loop(state), name="ambient-cpu"),
         ]
         LOG.info("ambient backend ready on %s", state.bind_address)
@@ -376,6 +391,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         finally:
             await state.watchdog.stop()
             await state.scheduler.stop()
+            await state.plex.stop()
             for task in tasks:
                 task.cancel()
             await state.events.close()
@@ -449,6 +465,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
     app.include_router(system.router)
     app.include_router(channels.router)
     app.include_router(media.router)
+    app.include_router(plex.router)
     app.include_router(soundboard.router)
     app.include_router(looks.router)
     app.include_router(bumpers.router)

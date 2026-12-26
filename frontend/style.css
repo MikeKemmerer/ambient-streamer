@@ -438,6 +438,30 @@ main {
 .onair-list li button { flex: none; }
 .onair-list li.playing { border-color: var(--accent); }
 .onair-list li.playing .idx { color: var(--accent); }
+
+/* ---------- plex ---------- */
+
+.plex-panel { margin-bottom: 12px; }
+.plex-source { font-size: 12.5px; }
+.plex-source strong { color: var(--fg); overflow-wrap: anywhere; }
+.plex-progress { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.plex-progress progress { flex: 1 1 auto; max-width: 320px; height: 8px; accent-color: var(--accent); }
+.plex-warnings {
+  margin: 6px 0; padding: 6px 8px 6px 22px;
+  background: var(--warn-bg); border: 1px solid #6d5119; border-radius: var(--radius);
+  color: #f0c674; max-height: 10em; overflow-y: auto; overflow-wrap: anywhere;
+}
+.plex-actions { margin: 8px 0 2px; }
+.plex-picker { margin-top: 8px; }
+.plex-panel .plex-picker { border-top: 1px solid var(--line); padding-top: 8px; }
+.order-pick, .source-pick { border: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.order-pick legend, .source-pick > legend {
+  float: left; margin-right: 4px; padding: 0;
+  font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg-mute);
+}
+.source-pick { margin: 4px 0 8px; }
+.source-pick > .small, .source-pick > .plex-picker { flex-basis: 100%; }
+.editor[data-plex="true"] { grid-template-columns: minmax(0, 1fr); }
 .onair-list li.playing .name .base { color: var(--accent); }
 
 /* ---------- soundboard ---------- */

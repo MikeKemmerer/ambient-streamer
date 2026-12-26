@@ -227,6 +227,49 @@ services:
     networks: [ambient]
     depends_on: [icecast, mediamtx]
 
+  # ---------------------------------------------------------------------------
+  # UPnP/DLNA advertiser — makes the on-air local feeds show up as a media
+  # server in VLC, Kodi and TV source lists. Advertised only while something is
+  # on air; it reads nothing but the public directory above.
+  #
+  # Host network because SSDP is multicast, which a bridge network does not
+  # carry. That is also why it is a separate process and not the backend: the
+  # backend holds the Docker socket and must stay off the host network. This
+  # one runs unprivileged with no mounts and no secrets.
+  #
+  # Needs AMBIENT_HLS_BIND set to a LAN address; at the loopback default nothing
+  # is playable from the LAN, so it advertises nothing.
+  # ---------------------------------------------------------------------------
+  upnp:
+    image: ${AMBIENT_BACKEND_IMAGE:-ambient-backend:dev}
+    container_name: ambient-upnp
+    restart: unless-stopped
+    network_mode: host
+    user: "${PUID:-1000}:${PGID:-1000}"
+    entrypoint: ["/usr/bin/tini", "-g", "--", "python", "-m", "ambient.upnp"]
+    command: []
+    environment:
+      # Empty means the address the host multicasts from.
+      AMBIENT_UPNP_ADDRESS: ${AMBIENT_UPNP_ADDRESS:-}
+      AMBIENT_UPNP_PORT: ${AMBIENT_UPNP_PORT:-8889}
+      AMBIENT_UPNP_NAME: ${AMBIENT_UPNP_NAME:-Ambient Streamer}
+      AMBIENT_HLS_PUBLISH: ${AMBIENT_HLS_PUBLISH:-8888}
+      TZ: ${TZ:-UTC}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64m
+    depends_on: [directory]
+
 networks:
   ambient:
     # Fixed name so per-channel compose projects can join it as an external
