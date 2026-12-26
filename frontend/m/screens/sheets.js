@@ -7,7 +7,7 @@ import {
   boot, loadSystem, pingHealth, refreshCapacity, refreshChannels, resetForToken, state, stream, toast as storeToast,
 } from '../data/store.js';
 import {
-  btn, callout, el, ensureUnlocked, field, kv, note, openSheet, selectInput, stepper, switchRow, textInput, toast,
+  btn, callout, el, ensureUnlocked, field, kv, note, openSheet, stepper, switchRow, textInput, toast,
 } from '../lib/ui.js';
 import { getPrefs, setPrefs } from '../lib/lock.js';
 import { icon } from '../lib/icons.js';
@@ -201,12 +201,6 @@ export function openCreateSheet() {
     pattern: '[a-z0-9]([a-z0-9_\\-]{0,30}[a-z0-9])?',
   });
   const genre = textInput({ placeholder: 'lo-fi hip hop', mut: false });
-  const resolution = selectInput({ options: ['480p', '720p', '1080p', '1440p', '2160p'], value: '720p', mut: false });
-  const fps = stepper({ value: 30, min: 1, max: 60, step: 1, mut: false, ariaLabel: 'frames per second' });
-  const encoder = selectInput({ options: ['libx264', 'h264_nvenc', 'h264_qsv'], value: 'libx264', mut: false });
-  const viz = selectInput({
-    options: state.plugins.map((p) => ({ value: p.name, label: p.display_name || p.name })), mut: false,
-  });
 
   const submit = btn({
     label: 'Create channel', variant: 'primary', size: 'lg', block: true,
@@ -219,14 +213,7 @@ export function openCreateSheet() {
         return;
       }
       submit.disabled = true;
-      const result = await createChannel({
-        name: value,
-        genre: genre.value.trim(),
-        resolution: resolution.value,
-        fps: fps.getValue(),
-        encoder: encoder.value,
-        visualization: { enabled: true, active: viz.value },
-      });
+      const result = await createChannel({ name: value, genre: genre.value.trim() });
       submit.disabled = false;
       if (!result.ok) {
         errorHost.append(callout(result.error, 'bad'));
@@ -242,11 +229,7 @@ export function openCreateSheet() {
     body: [
       field('Name', name, 'Lowercase letters, digits, - and _.'),
       field('Genre', genre),
-      field('Resolution', resolution),
-      field('Frame rate', fps),
-      field('Encoder', encoder),
-      field('Active visualization', viz),
-      note('The YouTube stream key is not set here. Put it in channels/<name>/.env as YOUTUBE_STREAM_KEY; the relay reads it when the path becomes ready.'),
+      note('Everything else — delivery, stream key, output size, encoder and visualization — is set on the channel once it exists.'),
       errorHost,
     ],
     footer: [submit, btn({ label: 'Cancel', variant: 'secondary', size: 'lg', block: true, onClick: () => sheet.close(false) })],
