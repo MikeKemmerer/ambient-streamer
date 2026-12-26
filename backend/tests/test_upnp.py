@@ -15,6 +15,8 @@ DIRECTORY = {
             "feeds": [
                 {"kind": "video", "url": "http://192.0.2.10:8888/lofi/video/index.m3u8"},
                 {"kind": "audio only", "url": "http://192.0.2.10:8888/lofi/audio/index.m3u8"},
+                {"kind": "mp3", "url": "http://192.0.2.10:8888/listen/lofi.mp3"},
+                {"kind": "preview", "url": "http://192.0.2.10:8888/lofi/preview/index.m3u8"},
             ],
         },
         {"name": "rain", "genre": "", "feeds": [{"kind": "audio only", "url": "javascript:x"}]},
@@ -42,6 +44,7 @@ def test_every_on_air_feed_becomes_a_playable_item_and_nothing_else():
     assert [(i.id, i.title, i.audio_only) for i in items] == [
         ("lofi.video", "lofi", False),
         ("lofi.audio", "lofi (audio)", True),
+        ("lofi.mp3", "lofi (MP3)", True),
     ]
 
 
@@ -53,9 +56,12 @@ def test_browse_root_lists_the_feeds_as_hls_items():
     status, payload = server().handle("POST", "/ContentDirectory", headers, body)
     text = payload.decode()
     assert status == 200
-    assert "<NumberReturned>2</NumberReturned>" in text
+    assert "<NumberReturned>3</NumberReturned>" in text
     assert "http://192.0.2.10:8888/lofi/audio/index.m3u8" in text
-    assert "application/vnd.apple.mpegurl" in text
+    # VLC drops any item whose MIME type is not audio/* or video/*.
+    assert "http-get:*:audio/x-mpegurl:*" in text and "http-get:*:video/x-mpegurl:*" in text
+    assert "application/" not in text
+    assert 'protocolInfo="http-get:*:audio/mpeg:*"&gt;http://192.0.2.10:8888/listen/lofi.mp3' in text
     assert "audioBroadcast" in text and "videoBroadcast" in text
 
 
@@ -63,7 +69,7 @@ def test_browse_pages_and_unknown_objects():
     s = server()
     page = upnp.browse(s.items, {"ObjectID": "0", "BrowseFlag": "BrowseDirectChildren",
                                  "StartingIndex": "1", "RequestedCount": "1"}, "Ambient")
-    assert isinstance(page, dict) and page["NumberReturned"] == 1 and page["TotalMatches"] == 2
+    assert isinstance(page, dict) and page["NumberReturned"] == 1 and page["TotalMatches"] == 3
     assert upnp.browse(s.items, {"ObjectID": "nope", "BrowseFlag": "BrowseMetadata"}, "A") == 701
 
 

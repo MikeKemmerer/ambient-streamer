@@ -126,6 +126,8 @@ services:
       AMBIENT_BACKEND_HOST: backend
       AMBIENT_BACKEND_PORT: ${AMBIENT_BACKEND_PORT:-8090}
       AMBIENT_RELAY_HOST: mediamtx
+      AMBIENT_ICECAST_HOST: icecast
+      AMBIENT_ICECAST_PORT: ${AMBIENT_ICECAST_PORT:-8081}
       NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/conf.d
     tmpfs:
       - /var/cache/nginx

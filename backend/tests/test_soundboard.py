@@ -173,4 +173,4 @@ def test_liquidsoap_graph_mixes_a_dedicated_effect_queue() -> None:
     script = (root / "liquidsoap" / "channel.liq").read_text(encoding="utf-8")
     assert 'request.queue(id="soundboard")' in script
     assert "limit(smooth_add(" in script
-    assert "normal=faded, special=effects" in script
+    assert "normal=leveled, special=effects" in script

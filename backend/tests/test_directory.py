@@ -52,7 +52,7 @@ def test_only_streams_the_relay_says_are_publishing_are_listed(api, relay) -> No
     body = client.get("/directory.json", headers=AUTH).json()
 
     assert [s["name"] for s in body["stations"]] == ["lofi"]
-    assert [f["kind"] for f in body["stations"][0]["feeds"]] == ["video"]
+    assert [f["kind"] for f in body["stations"][0]["feeds"]] == ["video", "mp3"]
 
 
 def test_a_configured_but_idle_channel_is_not_listed(api, relay) -> None:
@@ -86,7 +86,7 @@ def test_both_internal_renditions_are_offered(api, relay) -> None:
 
     feeds = client.get("/directory.json", headers=AUTH).json()["stations"][0]["feeds"]
 
-    assert [f["kind"] for f in feeds] == ["video", "audio only"]
+    assert [f["kind"] for f in feeds] == ["video", "audio only", "mp3"]
 
 
 def test_urls_are_absolute_and_point_at_the_host_the_listener_used(api, relay) -> None:
@@ -101,6 +101,32 @@ def test_urls_are_absolute_and_point_at_the_host_the_listener_used(api, relay) -
     assert body["stations"][0]["feeds"][0]["url"] == (
         "http://192.168.1.10:8888/lofi/video/index.m3u8"
     )
+
+
+def test_an_on_air_station_also_offers_its_raw_mp3_mount(api, relay) -> None:
+    """For players that only keep plain audio playing in the background."""
+    client, _state = api
+    relay.update(ready("lofi/audio"))
+
+    body = client.get(
+        "/directory.json", headers={**AUTH, "Host": "192.168.1.10:8888"}
+    ).json()
+
+    assert body["stations"][0]["feeds"][-1] == {
+        "kind": "mp3", "url": "http://192.168.1.10:8888/listen/lofi.mp3"
+    }
+
+
+def test_a_mount_the_front_door_would_not_proxy_is_not_offered(api, relay, monkeypatch) -> None:
+    client, state = api
+    relay.update(ready("lofi/audio"))
+    channel = state.channel("lofi", resolve_media=False)
+    monkeypatch.setattr(channel.env, "mount", "/lofi.ogg")
+    monkeypatch.setattr(type(state), "channel", lambda self, name, **kw: channel, raising=False)
+
+    feeds = client.get("/directory.json", headers=AUTH).json()["stations"][0]["feeds"]
+
+    assert [f["kind"] for f in feeds] == ["audio only"]
 
 
 def test_an_unreachable_relay_reports_nothing_rather_than_everything(api, monkeypatch) -> None:

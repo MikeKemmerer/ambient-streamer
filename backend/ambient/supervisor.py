@@ -34,7 +34,7 @@ from typing import Awaitable, Callable, Iterator, Sequence
 import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateError
 
-from .config import ConfigError, ResolvedChannel, Workspace, channel_directory
+from .config import ConfigError, ResolvedChannel, Workspace, channel_directory, load_channel
 from .events import CHANNEL_STATUS, EventHub
 from .ffmpeg_cmd import ProbeResult, docker_probe_argv, probe_failure_detail
 from .media import atomic_write_lines
@@ -80,6 +80,9 @@ def progress_name(slot_next: bool) -> str:
 DEFAULT_COMPOSER_IMAGE = "ambient-composer:dev"
 # Matches ZMQ_BIND_HOST/ZMQ_BIND_PORT in docker/compose.channel.yml.j2.
 ZMQ_ENDPOINT = "tcp://127.0.0.1:5555"
+# Icecast's mount registry; docker/icecast-entrypoint.sh re-renders it on SIGHUP.
+MOUNTS_LIST = "mounts.list"
+ICECAST_CONTAINER = "ambient-icecast"
 
 # Runs inside the composer, which ships python3-zmq. Both arguments arrive as
 # argv, never through a shell.
@@ -642,9 +645,31 @@ class Supervisor:
                 CHANNEL_STATUS, {"state": state.value, **extra}, channel=name
             )
 
+    async def register_mount(self, name: str) -> None:
+        """List the channel in mounts.list so Icecast gives it a fallback mount.
+
+        Without one a Liquidsoap restart drops the compositor's input, which the
+        watchdog then sees as a stall. SIGHUP reloads Icecast in place.
+        """
+        try:
+            mount = load_channel(self.workspace, name, resolve_media=False).env.mount
+        except ConfigError:
+            return
+        entry = mount.lstrip("/")
+        path = self.workspace.channels_dir / MOUNTS_LIST
+        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        if entry in {line.strip().lstrip("/") for line in lines}:
+            return
+        atomic_write_lines(path, [*lines, entry])
+        result = await self.docker_argv(["kill", "-s", "HUP", ICECAST_CONTAINER])
+        if result.returncode != 0:
+            LOG.warning("channel %s: added to %s but could not SIGHUP %s", name, MOUNTS_LIST,
+                        ICECAST_CONTAINER)
+
     async def start(self, name: str) -> CommandResult:
         async with self.lock(name):
             await self._announce(name, ChannelState.STARTING)
+            await self.register_mount(name)
             result = (await self.compose(name, ["up", "-d", "--remove-orphans"])).check()
             await self._announce(name, ChannelState.RUNNING)
             return result

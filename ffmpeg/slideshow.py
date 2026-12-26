@@ -124,6 +124,12 @@ class Slide:
     profile: Optional[dict]
 
 
+def black_slide(cfg: "Settings") -> Slide:
+    """Shown while a channel has no images. Empty path: not a real slide."""
+    img = Image.new("RGB", (cfg.width, cfg.height), (0, 0, 0))
+    return Slide("", img, encode(img, cfg.quality), None)
+
+
 # --------------------------------------------------------------------------
 # color transitions (slideshow.md obligation 6)
 # --------------------------------------------------------------------------
@@ -689,14 +695,15 @@ class Producer:
     # -- main loop ---------------------------------------------------------
     def run(self) -> int:
         self.loader.start()
-        if not self.loader.order:
-            log("fatal", reason="no_slides", list=self.cfg.images_list)
-            return 2
         cur = self.loader.take()
         if cur is None:
-            log("fatal", reason="no_loadable_slides", list=self.cfg.images_list)
-            return 2
-        if self.now is not None:
+            # No images yet: black at the output geometry keeps the compositor
+            # and the audio on air. The first image crossfades in from black.
+            cur = black_slide(self.cfg)
+            log("black_hold", reason="no_slides" if not self.loader.order
+                else "no_loadable_slides", list=self.cfg.images_list,
+                geometry=f"{self.cfg.width}x{self.cfg.height}")
+        elif self.now is not None:
             self.now.set_slide(cur.path)
         self.slide_profile = cur.profile
         log("start", list=self.cfg.images_list, slides=len(self.loader.order),

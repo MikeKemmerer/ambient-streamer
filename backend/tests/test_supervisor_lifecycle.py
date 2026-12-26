@@ -67,6 +67,21 @@ def test_start_brings_the_project_up(repo: Path, docker: FakeDocker) -> None:
     assert docker.compose_calls()[0][-3:] == ["up", "-d", "--remove-orphans"]
 
 
+def test_start_registers_the_icecast_mount_once(repo: Path, docker: FakeDocker) -> None:
+    """A channel missing from mounts.list has no fallback mount, so a Liquidsoap
+    restart stalls its compositor."""
+    mounts = repo / "channels" / "mounts.list"
+    mounts.write_text("# header\nother\n", encoding="utf-8")
+    sup = supervisor(repo, docker)
+
+    asyncio.run(sup.start("lofi"))
+    asyncio.run(sup.start("lofi"))
+
+    assert mounts.read_text(encoding="utf-8").splitlines() == ["# header", "other", "lofi"]
+    hups = [call for call in docker.calls if call[1:4] == ["kill", "-s", "HUP"]]
+    assert hups == [["docker", "kill", "-s", "HUP", "ambient-icecast"]]
+
+
 def test_visualizer_service_is_managed_in_the_channel_project(
     repo: Path, docker: FakeDocker
 ) -> None:

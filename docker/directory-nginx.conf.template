@@ -11,6 +11,7 @@
 #
 #   /               -> backend /directory       (a few KB of HTML)
 #   /directory.json -> backend /directory.json  (the same list, for scripts)
+#   /listen/<m>.mp3 -> icecast /<m>             (raw MP3, dot-free mounts only)
 #   everything else -> mediamtx:8888            (HLS playlists and segments)
 #
 # This port is unauthenticated by design — it is what VLC on the LAN opens. It
@@ -43,6 +44,19 @@ server {
         proxy_pass http://${AMBIENT_BACKEND_HOST}:${AMBIENT_BACKEND_PORT}/directory.json;
         proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Raw MP3 straight from Icecast, for listeners whose player cannot do HLS or
+    # only plays plain audio in the background. The capture has no dots, so only
+    # a mount is reachable — never Icecast's .xsl status pages or /admin/.
+    location ~ "^/listen/([A-Za-z0-9][A-Za-z0-9_-]*)\.mp3$" {
+        limit_except GET { deny all; }
+        proxy_pass http://${AMBIENT_ICECAST_HOST}:${AMBIENT_ICECAST_PORT}/$1;
+        proxy_set_header Host $http_host;
+        proxy_buffering off;
+        proxy_http_version 1.1;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
     }
 
     # Everything else is media. Buffering off so a live playlist is not held back
