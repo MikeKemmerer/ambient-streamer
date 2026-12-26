@@ -161,7 +161,19 @@ export const api = {
   stopSoundboard: (name) => request('POST', `/api/channels/${enc(name)}/soundboard/stop`),
   playlist: (name) => request('GET', `/api/channels/${enc(name)}/playlist`),
   play: (name, track) => request('POST', `/api/channels/${enc(name)}/play`, { track }),
-  setPlaylist: (name, tracks) => request('PUT', `/api/channels/${enc(name)}/playlist`, { tracks }),
+  // `extra` carries `shuffle`; a Plex channel accepts only its current tracks back.
+  setPlaylist: (name, tracks, extra = {}) =>
+    request('PUT', `/api/channels/${enc(name)}/playlist`, { tracks, ...extra }),
+
+  // Plex: user ids and names only; tokens never leave the backend.
+  plex: () => request('GET', '/api/plex'),
+  plexUsers: () => request('GET', '/api/plex/users'),
+  // `user` is 'owner' or a numeric Plex account id.
+  plexPlaylists: (user) => request('GET', `/api/plex/users/${enc(user)}/playlists`),
+  channelPlex: (name) => request('GET', `/api/channels/${enc(name)}/plex`),
+  followPlex: (name, body) => request('PUT', `/api/channels/${enc(name)}/plex`, body),
+  detachPlex: (name) => request('DELETE', `/api/channels/${enc(name)}/plex`),
+  syncPlex: (name) => request('POST', `/api/channels/${enc(name)}/plex/sync`),
   images: (name) => request('GET', `/api/channels/${enc(name)}/images`),
   setImages: (name, slides) => request('PUT', `/api/channels/${enc(name)}/images`, { slides }),
 

@@ -50,6 +50,7 @@ from .deps import (
     run_action,
     save_channel_config,
 )
+from .plex import PlexSourceBody, refuse_managed_tracks, resolve_body
 
 router = APIRouter(prefix="/api/channels", tags=["channels"])
 
@@ -74,6 +75,8 @@ class CreateChannel(StrictModel):
         default_factory=lambda: [DeliveryTarget.YOUTUBE], min_length=1
     )
     visualization: Visualization | None = None
+    # Follow a Plex playlist: its tracks are copied in and kept in step.
+    plex: PlexSourceBody | None = None
 
 
 class PatchChannel(StrictModel):
@@ -382,7 +385,12 @@ async def create_channel(body: CreateChannel, state: AppState = Authed) -> dict[
     visualization = body.visualization or Visualization(
         active=_default_plugin(state), hot_set=[_default_plugin(state)]
     )
-    config = ChannelConfig(name=name, genre=body.genre, visualization=visualization)
+    # Resolved before anything is written, so an unreachable Plex or a wrong
+    # playlist leaves no half-made channel behind.
+    source = await resolve_body(state, body.plex) if body.plex is not None else None
+    config = ChannelConfig(name=name, genre=body.genre, visualization=visualization, plex=source)
+    if body.plex is not None and body.plex.shuffle is not None:
+        config.audio.shuffle = body.plex.shuffle
 
     for sub in ("audio", "images", "bumpers", "soundboard", "profiles"):
         (directory / sub).mkdir(parents=True, exist_ok=True)
@@ -390,11 +398,17 @@ async def create_channel(body: CreateChannel, state: AppState = Authed) -> dict[
     _write_channel_env(directory, body, mount, fallback)
 
     await state.events.publish(CHANNEL_STATUS, {"state": ChannelState.STOPPED.value}, channel=name)
+    if source is not None:
+        state.plex.request(name)
+        upnext = "wait for the Plex sync to finish, then POST /api/channels/%s/start" % name
+    else:
+        upnext = "add audio to channels/%s/audio, then POST /api/channels/%s/start" % (name, name)
     return {
         "name": name,
         "directory": str(directory),
         "state": ChannelState.STOPPED.value,
-        "next": "add audio to channels/%s/audio, then POST /api/channels/%s/start" % (name, name),
+        "plex": source.model_dump(mode="json") if source else None,
+        "next": upnext,
     }
 
 
@@ -424,6 +438,8 @@ async def patch_channel(
                 f"{active!r} is not installed; GET /api/plugins lists what is",
             )
     data = channel.config.model_dump(mode="json")
+    if body.audio is not None and "tracks" in body.audio:
+        refuse_managed_tracks(channel.config, body.audio["tracks"])
     changed: list[str] = []
     for key, value in body.model_dump(exclude_none=True).items():
         if isinstance(value, dict) and isinstance(data.get(key), dict):

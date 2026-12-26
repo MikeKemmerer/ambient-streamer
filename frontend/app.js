@@ -37,6 +37,7 @@ import {
   metricTone,
   pickRow,
   renderKv,
+  splitPath,
   stateTone,
   toast,
   uploadRow,
@@ -123,6 +124,20 @@ const state = {
   vizCompletions: new Map(),
   vizPowerDesired: new Map(),
   vizPowerRequests: new Set(),
+  // server: GET /api/plex, loaded once per session (and again when the create
+  // dialog opens). channels: GET /api/channels/{name}/plex. jobs: the latest
+  // job.progress per channel while a sync runs.
+  plex: {
+    server: null,
+    channels: new Map(),
+    jobs: new Map(),
+    // Channels whose next sync result the operator asked for, so it is toasted.
+    requested: new Set(),
+    // Bumped by every terminal sync event; a slower HTTP answer from before it is stale.
+    epoch: new Map(),
+    followFor: null,
+    orderBusy: false,
+  },
   booted: false,
 };
 
@@ -337,9 +352,13 @@ async function loadChannelDetail(name) {
   renderDetail();
   renderLookTab();
   renderScheduleTab();
-  await Promise.all([loadSelection(name), loadMedia(name), loadSoundboard(name)]);
+  await Promise.all([
+    loadSelection(name), loadMedia(name), loadSoundboard(name), loadChannelPlex(name),
+    state.plex.server ? null : loadPlexServer(),
+  ]);
   syncAudioForm();
   syncSlidesForm();
+  renderPlexPanel();
   renderAudioTab();
   renderSlidesTab();
   renderSoundboardTab();
@@ -496,6 +515,7 @@ function selectChannel(name) {
   state.paramDraft = {};
   resetDeliveryForm();
   renderDetail();
+  renderPlexPanel();
   loadChannelDetail(name);
 }
 
@@ -946,6 +966,24 @@ function renderOrderedList(listEl, items, onChange) {
   });
 }
 
+function renderReadonlyList(listEl, items) {
+  clear(listEl);
+  if (!items.length) {
+    listEl.append(el('li', { class: 'muted small', text: 'no tracks synced yet' }));
+    return;
+  }
+  items.forEach((path, index) => {
+    const { dir, base } = splitPath(path);
+    listEl.append(el('li', {}, [
+      el('span', { class: 'idx', text: String(index + 1) }),
+      el('span', { class: 'name', title: path }, [
+        el('span', { class: 'dir', text: dir }),
+        el('span', { class: 'base', text: base }),
+      ]),
+    ]));
+  });
+}
+
 /** Renders the right-hand column and reports what an Add all would append, in list order. */
 function renderAvailableList(listEl, groups, used, filterText, onAdd) {
   clear(listEl);
@@ -981,6 +1019,25 @@ function syncAddAll(button, { addable, filtered, total }, noun) {
 function renderAudioTab() {
   const name = state.selected;
   if (!name) return;
+
+  const managed = plexSource(name) !== null;
+  $('audio-editor').dataset.plex = String(managed);
+  $('audio-library').hidden = managed;
+  $('audio-shuffle-label').hidden = managed;
+  $('btn-playlist-revert').hidden = managed;
+  $('btn-playlist-save').textContent = managed ? 'Save crossfade' : 'Save playlist';
+  $('playlist-note').textContent = managed
+    ? 'Synced from Plex, in the order Plex returned. Read-only here.'
+    : 'Order is the play order. PUT replaces the whole list.';
+  if (managed) {
+    // A Plex sync owns the list; any local edit would be refused with 409.
+    state.playlist.draft = [...state.playlist.saved];
+    renderReadonlyList($('playlist-selected'), state.playlist.saved);
+    $('playlist-count').textContent = String(state.playlist.saved.length);
+    $('playlist-dirty').hidden = true;
+    renderOnAir();
+    return;
+  }
 
   renderOrderedList($('playlist-selected'), state.playlist.draft, () => renderAudioTab());
   const available = renderAvailableList($('audio-available'), state.media.audio, state.playlist.draft, $('audio-filter').value, (path) => {
@@ -1219,6 +1276,14 @@ function numberOr(value, fallback) {
 async function savePlaylist() {
   const name = state.selected;
   if (!name) return;
+  if (plexSource(name)) {
+    // Plex owns tracks and the order toggle owns shuffle; only crossfade is local.
+    await guard('save crossfade', () => api.patchChannel(name, {
+      audio: { crossfade_seconds: Number($('audio-crossfade').value) },
+    }), 'saved');
+    await loadChannelDetail(name);
+    return;
+  }
   // PATCH first, then PUT. The list PUT is authoritative, so a server that
   // replaces the whole `audio` object on PATCH cannot drop the tracks.
   await guard('save playlist', async () => {
@@ -1247,6 +1312,436 @@ async function saveSlides() {
     await api.setImages(name, state.slides.draft);
   }, `${state.slides.draft.length} slides`);
   await loadChannelDetail(name);
+}
+
+// --------------------------------------------------------------------------
+// Detail: Plex playlist source
+//
+// Plex is the source of truth for a following channel's tracks: order, adds and
+// removals. The panel shows what is followed and how the last sync went; SSE
+// job.progress drives the live bar and its terminal event triggers a re-read.
+// --------------------------------------------------------------------------
+
+const PLEX_UNCONFIGURED = 'Set PLEX_URL and PLEX_TOKEN in .env';
+const PLEX_TONE = { running: 'info', ok: 'ok', partial: 'warn', failed: 'bad' };
+const PLEX_TERMINAL = ['ok', 'partial', 'failed'];
+
+// `seq` discards a users/playlists answer that a newer choice has overtaken.
+const PLEX_PICKERS = {
+  create: { prefix: 'create-plex', seq: 0 },
+  follow: { prefix: 'plex-follow', seq: 0 },
+};
+
+async function loadPlexServer() {
+  try {
+    state.plex.server = await api.plex();
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) return;
+    state.plex.server = { configured: false, detail: plexErrorText(err) };
+  }
+}
+
+async function loadChannelPlex(name) {
+  const epoch = state.plex.epoch.get(name) || 0;
+  try {
+    const data = await api.channelPlex(name);
+    if ((state.plex.epoch.get(name) || 0) === epoch) state.plex.channels.set(name, data);
+  } catch (err) {
+    state.plex.channels.delete(name);
+    if (!(err instanceof ApiError) || err.status !== 404) report(`plex ${name}`, err);
+  }
+}
+
+/** The Plex source a channel follows, or null for a hand-curated channel. */
+function plexSource(name) {
+  const info = state.plex.channels.get(name);
+  if (info && 'source' in info) return info.source || null;
+  return config(name).plex || null;
+}
+
+function plexShuffle(name) {
+  const info = state.plex.channels.get(name);
+  if (info && typeof info.shuffle === 'boolean') return info.shuffle;
+  return Boolean((config(name).audio || {}).shuffle);
+}
+
+function plexErrorText(err) {
+  if (err instanceof ApiError) return err.detail || err.error;
+  return String((err && err.message) || err);
+}
+
+function plexUserKey(user) {
+  return user.id === null || user.id === undefined ? 'owner' : String(user.id);
+}
+
+function plexUserLabel(user) {
+  if (user.owner) return `${user.name} (server owner)`;
+  if (user.managed) return `${user.name} (managed profile)`;
+  if (user.home) return `${user.name} (Plex Home)`;
+  return `${user.name} (shared user)`;
+}
+
+function plexPlaylistLabel(playlist) {
+  const n = Number(playlist.tracks) || 0;
+  return `${playlist.title} \u2014 ${n} track${n === 1 ? '' : 's'}${playlist.smart ? ' \u00B7 smart' : ''}`;
+}
+
+function plexPickerNote(extra = '') {
+  const server = state.plex.server || {};
+  const parts = [];
+  if (server.max_tracks) parts.push(`Up to ${server.max_tracks} tracks are copied to this host.`);
+  if (server.sync_minutes) {
+    parts.push(`Plex is re-checked every ${server.sync_minutes} min; adds, removals and order follow Plex.`);
+  }
+  if (extra) parts.push(extra);
+  return parts.join(' ');
+}
+
+function fmtWhen(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function pickerEl(which, part) {
+  return $(`${PLEX_PICKERS[which].prefix}-${part}`);
+}
+
+function plexPickerError(which, message) {
+  const node = pickerEl(which, 'error');
+  node.hidden = !message;
+  node.textContent = message || '';
+}
+
+function placeholderOption(select, text) {
+  clear(select);
+  select.append(el('option', { value: '', text }));
+  select.disabled = true;
+}
+
+/** { user_id, playlist, shuffle } as the API takes it, or null until a playlist is chosen. */
+function plexChoice(which) {
+  const user = pickerEl(which, 'user').value;
+  const playlist = pickerEl(which, 'playlist').value;
+  if (!user || !playlist) return null;
+  const order = document.querySelector(`input[name="${PLEX_PICKERS[which].prefix}-order"]:checked`);
+  return {
+    user_id: user === 'owner' ? null : Number(user),
+    playlist,
+    shuffle: Boolean(order && order.value === 'shuffle'),
+  };
+}
+
+function syncPlexPicker(which) {
+  if (which === 'follow') $('btn-plex-follow-apply').disabled = plexChoice('follow') === null;
+}
+
+/** Users are fetched only here, so nothing touches Plex until a picker opens. */
+async function openPlexPicker(which, current, note) {
+  const picker = PLEX_PICKERS[which];
+  picker.seq += 1;
+  const seq = picker.seq;
+  const userSelect = pickerEl(which, 'user');
+  plexPickerError(which, '');
+  pickerEl(which, 'note').textContent = note;
+  placeholderOption(userSelect, 'loading users\u2026');
+  placeholderOption(pickerEl(which, 'playlist'), DASH);
+  syncPlexPicker(which);
+
+  let users;
+  try {
+    users = asList(await api.plexUsers(), 'users');
+  } catch (err) {
+    if (seq !== picker.seq) return;
+    placeholderOption(userSelect, 'unavailable');
+    plexPickerError(which, `Could not load Plex users: ${plexErrorText(err)}`);
+    if (err instanceof ApiError && err.status === 401) report('plex users', err);
+    return;
+  }
+  if (seq !== picker.seq) return;
+  if (!users.length) {
+    placeholderOption(userSelect, 'no users');
+    return;
+  }
+  const sorted = [...users].sort((a, b) => Number(Boolean(b.owner)) - Number(Boolean(a.owner)));
+  clear(userSelect);
+  for (const user of sorted) {
+    userSelect.append(el('option', { value: plexUserKey(user), text: plexUserLabel(user) }));
+  }
+  userSelect.disabled = false;
+  const wanted = current ? plexUserKey({ id: current.user_id }) : '';
+  if (wanted && sorted.some((user) => plexUserKey(user) === wanted)) userSelect.value = wanted;
+  await loadPlexPlaylists(which, current ? String(current.playlist) : '');
+}
+
+async function loadPlexPlaylists(which, selected = '') {
+  const picker = PLEX_PICKERS[which];
+  picker.seq += 1;
+  const seq = picker.seq;
+  const select = pickerEl(which, 'playlist');
+  const user = pickerEl(which, 'user').value;
+  plexPickerError(which, '');
+  placeholderOption(select, 'loading playlists\u2026');
+  syncPlexPicker(which);
+  if (!user) return;
+
+  let playlists;
+  try {
+    playlists = asList(await api.plexPlaylists(user), 'playlists');
+  } catch (err) {
+    if (seq !== picker.seq) return;
+    placeholderOption(select, 'unavailable');
+    plexPickerError(which, `Could not load playlists: ${plexErrorText(err)}`);
+    return;
+  }
+  if (seq !== picker.seq) return;
+  if (!playlists.length) {
+    placeholderOption(select, 'no audio playlists');
+  } else {
+    clear(select);
+    select.append(el('option', { value: '', text: 'choose a playlist\u2026' }));
+    for (const playlist of playlists) {
+      select.append(el('option', { value: String(playlist.key), text: plexPlaylistLabel(playlist) }));
+    }
+    select.disabled = false;
+    if (selected && playlists.some((p) => String(p.key) === selected)) select.value = selected;
+  }
+  syncPlexPicker(which);
+}
+
+function setRadio(name, value) {
+  for (const radio of document.querySelectorAll(`input[name="${name}"]`)) {
+    radio.checked = radio.value === value;
+  }
+}
+
+function renderPlexPanel() {
+  const name = state.selected;
+  if (!name) return;
+  if (state.plex.followFor !== name) closePlexFollow();
+
+  const server = state.plex.server;
+  const configured = Boolean(server && server.configured);
+  const source = plexSource(name);
+  // Unknown server and a hand-curated channel: nothing to say yet.
+  $('plex-panel').hidden = !source && !server;
+  $('plex-following').hidden = !source;
+  $('plex-idle').hidden = Boolean(source);
+
+  if (!source) {
+    $('plex-state').hidden = true;
+    $('btn-plex-follow').hidden = !configured;
+    $('plex-idle-text').textContent = !configured
+      ? `${PLEX_UNCONFIGURED} to let this channel follow a Plex playlist.`
+      : server.reachable === false
+        ? `Plex server unreachable: ${server.detail || 'no answer'}`
+        : 'This channel plays local files.';
+    if (!configured) closePlexFollow();
+    return;
+  }
+
+  const info = state.plex.channels.get(name) || {};
+  const status = info.status || null;
+  const job = state.plex.jobs.get(name) || null;
+  const syncing = Boolean(job) || Boolean(info.syncing);
+
+  $('plex-title').textContent = source.title || `playlist ${source.playlist}`;
+  $('plex-user').textContent = source.user ? `(${source.user})` : '';
+
+  const chip = $('plex-state');
+  chip.hidden = false;
+  chip.dataset.tone = syncing ? 'info' : status ? PLEX_TONE[status.state] || 'idle' : 'idle';
+  chip.textContent = syncing ? 'syncing' : status ? status.state : 'not synced';
+
+  const last = [];
+  if (!configured) last.push(`Sync paused: ${PLEX_UNCONFIGURED}. The last synced tracks keep playing.`);
+  else if (server.reachable === false) last.push(`Plex server unreachable: ${server.detail || 'no answer'}.`);
+  last.push(plexLastText(status, source));
+  $('plex-last').textContent = last.join(' ');
+
+  $('plex-progress').hidden = !syncing;
+  if (syncing) {
+    const bar = $('plex-progress-bar');
+    const done = Number(job && job.done);
+    const total = Number(job && job.total);
+    if (Number.isFinite(total) && total > 0) {
+      bar.max = total;
+      bar.value = Math.min(Number.isFinite(done) ? done : 0, total);
+      $('plex-progress-text').textContent = `${Number.isFinite(done) ? done : 0} of ${total} tracks`;
+    } else {
+      bar.removeAttribute('value');
+      $('plex-progress-text').textContent = 'contacting Plex\u2026';
+    }
+  }
+
+  const warnings = (status && Array.isArray(status.warnings)) ? status.warnings : [];
+  const list = $('plex-warnings');
+  clear(list);
+  for (const warning of warnings) list.append(el('li', { text: warning }));
+  list.hidden = syncing || warnings.length === 0;
+
+  const error = $('plex-error');
+  const message = (job && job.status === 'failed' && job.detail) || (status && status.error) || '';
+  error.hidden = syncing || !message;
+  error.textContent = message;
+
+  $('btn-plex-sync').disabled = syncing || !configured;
+  $('btn-plex-sync').title = configured ? '' : PLEX_UNCONFIGURED;
+  $('btn-plex-change').disabled = !configured;
+  if (!state.plex.orderBusy) setRadio('plex-order', plexShuffle(name) ? 'shuffle' : 'ordered');
+  for (const radio of document.querySelectorAll('input[name="plex-order"]')) {
+    radio.disabled = state.plex.orderBusy;
+  }
+}
+
+function plexLastText(status, source) {
+  if (!status) return 'Not synced yet.';
+  const parts = [];
+  if (status.playlist && String(status.playlist) !== String(source.playlist)) {
+    parts.push(`Last sync was of ${status.title || `playlist ${status.playlist}`}`);
+  }
+  const when = status.finished_at || status.started_at;
+  if (status.state !== 'running' && when) parts.push(`Last sync ${fmtWhen(when)}`);
+  if (typeof status.tracks === 'number') {
+    const of = typeof status.total === 'number' && status.total !== status.tracks ? ` of ${status.total}` : '';
+    parts.push(`${status.tracks}${of} tracks`);
+  }
+  for (const key of ['downloaded', 'removed', 'skipped']) {
+    if (typeof status[key] === 'number') parts.push(`${status[key]} ${key}`);
+  }
+  return `${parts.join(' \u00B7 ')}.`;
+}
+
+function handlePlexJob(data) {
+  const name = data.channel || String(data.job).slice('plex:'.length);
+  const status = String(data.status || '');
+  const terminal = PLEX_TERMINAL.includes(status);
+  const total = Number(data.total);
+  renderJob({
+    ...data,
+    channel: name,
+    kind: 'Plex sync',
+    progress: status === 'failed' ? undefined : terminal ? 1 : total > 0 ? Number(data.done) / total : 0,
+  });
+
+  if (!terminal) {
+    state.plex.jobs.set(name, data);
+    if (state.selected === name) renderPlexPanel();
+    return;
+  }
+  state.plex.jobs.delete(name);
+  state.plex.epoch.set(name, (state.plex.epoch.get(name) || 0) + 1);
+  const info = state.plex.channels.get(name);
+  if (info) info.syncing = false;
+  // Scheduled syncs stay quiet unless something went wrong.
+  if (state.plex.requested.delete(name) || status !== 'ok') {
+    const counts = ['tracks', 'downloaded', 'removed', 'skipped']
+      .filter((key) => typeof data[key] === 'number')
+      .map((key) => `${data[key]} ${key}`)
+      .join(' \u00B7 ');
+    toast(PLEX_TONE[status], `Plex sync ${status} \u00B7 ${name}`, data.detail || counts);
+  }
+  if (state.selected === name) loadChannelDetail(name);
+}
+
+function togglePlexFollow() {
+  if (!$('plex-follow').hidden) {
+    closePlexFollow();
+    return;
+  }
+  const name = state.selected;
+  if (!name) return;
+  const source = plexSource(name);
+  state.plex.followFor = name;
+  $('plex-follow').hidden = false;
+  $('btn-plex-follow').setAttribute('aria-expanded', 'true');
+  $('btn-plex-change').setAttribute('aria-expanded', 'true');
+  $('btn-plex-follow-apply').textContent = source ? 'Switch playlist' : 'Follow playlist';
+  setRadio('plex-follow-order', (source ? plexShuffle(name) : false) ? 'shuffle' : 'ordered');
+  openPlexPicker('follow', source, plexPickerNote(source
+    ? 'The new playlist replaces the track list on the next sync.'
+    : 'The playlist replaces this channel\u2019s track list on the first sync.'));
+  pickerEl('follow', 'user').focus();
+}
+
+function closePlexFollow() {
+  PLEX_PICKERS.follow.seq += 1;
+  state.plex.followFor = null;
+  $('plex-follow').hidden = true;
+  $('btn-plex-follow').setAttribute('aria-expanded', 'false');
+  $('btn-plex-change').setAttribute('aria-expanded', 'false');
+  plexPickerError('follow', '');
+}
+
+async function applyPlexFollow() {
+  const name = state.selected;
+  const choice = plexChoice('follow');
+  if (!name || !choice) return;
+  const apply = $('btn-plex-follow-apply');
+  apply.disabled = true;
+  const epoch = state.plex.epoch.get(name) || 0;
+  try {
+    const result = await api.followPlex(name, choice);
+    if ((state.plex.epoch.get(name) || 0) === epoch) state.plex.channels.set(name, result);
+    state.plex.requested.add(name);
+    closePlexFollow();
+    const title = (result && result.source && result.source.title) || 'playlist';
+    toast('ok', `Plex \u00B7 ${name}`, `following ${title} \u2014 sync started`);
+    await loadChannelDetail(name);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) report('follow Plex playlist', err);
+    plexPickerError('follow', plexErrorText(err));
+    syncPlexPicker('follow');
+  }
+}
+
+async function syncPlexNow() {
+  const name = state.selected;
+  if (!name) return;
+  $('btn-plex-sync').disabled = true;
+  const epoch = state.plex.epoch.get(name) || 0;
+  const result = await guard(`Plex sync ${name}`, () => api.syncPlex(name));
+  if (result !== undefined) {
+    if ((state.plex.epoch.get(name) || 0) === epoch) state.plex.channels.set(name, result);
+    state.plex.requested.add(name);
+    if (result.started === false) toast('ok', `Plex sync \u00B7 ${name}`, 'already running');
+  }
+  if (state.selected === name) renderPlexPanel();
+}
+
+async function detachPlex() {
+  const name = state.selected;
+  const source = name ? plexSource(name) : null;
+  if (!source) return;
+  const ok = await confirmRestart({
+    title: 'Detach from Plex?',
+    body: `${name} stops following the Plex playlist ${source.title || source.playlist}.`,
+    cost: 'Later changes in Plex no longer reach this channel.',
+    note: 'The copied files and the current track list stay, and the tracks become editable here.',
+    okText: 'Detach',
+    chip: 'keeps files',
+  });
+  if (!ok) return;
+  const result = await guard(`detach ${name}`, () => api.detachPlex(name), 'tracks are editable here again');
+  if (result === undefined) return;
+  closePlexFollow();
+  await loadChannelDetail(name);
+}
+
+/** Order applies at once: the backend rewrites the playlist, and every sync reshuffles. */
+async function applyPlexOrder(shuffle) {
+  const name = state.selected;
+  if (!name) return;
+  state.plex.orderBusy = true;
+  renderPlexPanel();
+  await guard(`play order ${name}`, async () => {
+    // Re-read the tracks so one a sync just changed is not sent back as an edit.
+    const current = await api.playlist(name);
+    await api.setPlaylist(name, asList(current, 'tracks', 'playlist', 'items').map(String), { shuffle });
+  }, shuffle ? 'shuffle' : 'playlist order');
+  state.plex.orderBusy = false;
+  await loadChannelDetail(name);
+  if (state.selected === name) renderPlexPanel();
 }
 
 // --------------------------------------------------------------------------
@@ -2299,7 +2794,8 @@ function handleEvent(name, payload) {
       refreshCapacity();
       break;
     case 'job.progress':
-      renderJob(data);
+      if (String(data.job || '').startsWith('plex:')) handlePlexJob(data);
+      else renderJob(data);
       break;
     default:
       logEvent({ tone: 'idle', channel, at: data.at, text: `${name} ${describe(data, [])}` });
@@ -2415,7 +2911,9 @@ function renderJob(data) {
   const status = data.status || data.state || '';
   const pct = progress === undefined ? '' : ` ${(progress * (progress <= 1 ? 100 : 1)).toFixed(0)}%`;
   logEvent({
-    tone: status === 'failed' ? 'bad' : status === 'done' || status === 'complete' ? 'ok' : 'info',
+    tone: status === 'failed' ? 'bad'
+      : status === 'partial' ? 'warn'
+        : ['done', 'complete', 'ok'].includes(status) ? 'ok' : 'info',
     channel: data.channel,
     at: data.at,
     id,
@@ -2441,9 +2939,10 @@ function openTokenDialog(message) {
  * Gate for anything that is not a live change. The stream stops for about a second,
  * so the cost is stated before the operator commits, never after.
  */
-function confirmRestart({ title, body, cost, note, okText }) {
+function confirmRestart({ title, body, cost, note, okText, chip = 'not a live change' }) {
   const dialog = $('confirm-dialog');
   $('confirm-title').textContent = title;
+  $('confirm-chip').textContent = chip;
   $('confirm-body').textContent = body;
   $('confirm-cost').textContent = cost;
   $('confirm-note').textContent = note || '';
@@ -2479,12 +2978,45 @@ function openCreateDialog() {
     viz.append(el('option', { value: plugin.name, text: plugin.display_name || plugin.name }));
   }
   $('create-error').hidden = true;
+  setRadio('create-source', 'local');
+  syncCreateSource();
   $('create-dialog').showModal();
+  // Re-checked on every open: .env may have changed since the page loaded.
+  loadPlexServer().then(() => syncCreateSource());
+}
+
+function createSource() {
+  const radio = document.querySelector('input[name="create-source"]:checked');
+  return radio ? radio.value : 'local';
+}
+
+function syncCreateSource() {
+  const server = state.plex.server;
+  const configured = Boolean(server && server.configured);
+  const plexRadio = $('create-source-plex');
+  plexRadio.disabled = !configured;
+  if (!configured && plexRadio.checked) setRadio('create-source', 'local');
+
+  const note = $('create-plex-unavailable');
+  note.hidden = configured && server.reachable !== false;
+  note.textContent = !server ? 'Checking Plex\u2026'
+    : !configured ? `${PLEX_UNCONFIGURED} to use a Plex playlist.`
+      : `Plex server unreachable: ${server.detail || 'no answer'}`;
+
+  const usePlex = createSource() === 'plex';
+  const opening = usePlex && $('create-plex').hidden;
+  $('create-plex').hidden = !usePlex;
+  if (opening) {
+    openPlexPicker('create', null, plexPickerNote('The channel can start once the first sync finishes.'));
+  } else if (!usePlex) {
+    PLEX_PICKERS.create.seq += 1;
+  }
 }
 
 async function submitCreate() {
   const name = $('create-name').value.trim();
   const active = $('create-viz').value;
+  const error = $('create-error');
 
   const body = {
     name,
@@ -2494,15 +3026,27 @@ async function submitCreate() {
     encoder: $('create-encoder').value,
     visualization: { enabled: true, active },
   };
+  if (createSource() === 'plex') {
+    const choice = plexChoice('create');
+    if (!choice) {
+      error.hidden = false;
+      error.textContent = 'Choose a Plex playlist, or switch the audio source to Local files.';
+      return;
+    }
+    body.plex = choice;
+  }
 
   try {
-    await api.createChannel(body);
+    const result = await api.createChannel(body);
     $('create-dialog').close();
-    toast('ok', 'channel created', `${name} \u2014 add YOUTUBE_STREAM_KEY to channels/${name}/.env`);
+    const plex = result && result.plex;
+    if (plex) state.plex.requested.add(name);
+    toast('ok', 'channel created', plex
+      ? `${name} \u2014 following ${plex.title}; start it once the Plex sync finishes. Add YOUTUBE_STREAM_KEY to channels/${name}/.env`
+      : `${name} \u2014 add YOUTUBE_STREAM_KEY to channels/${name}/.env`);
     await refreshChannels();
     selectChannel(name);
   } catch (err) {
-    const error = $('create-error');
     error.hidden = false;
     error.textContent = err instanceof ApiError ? `${err.error}: ${err.detail}` : String(err);
   }
@@ -2578,6 +3122,21 @@ function wire() {
     submitCreate();
   });
   $('btn-create-cancel').addEventListener('click', () => $('create-dialog').close());
+  for (const radio of document.querySelectorAll('input[name="create-source"]')) {
+    radio.addEventListener('change', () => syncCreateSource());
+  }
+  $('create-plex-user').addEventListener('change', () => loadPlexPlaylists('create'));
+  $('plex-follow-user').addEventListener('change', () => loadPlexPlaylists('follow'));
+  $('plex-follow-playlist').addEventListener('change', () => syncPlexPicker('follow'));
+  $('btn-plex-follow').addEventListener('click', () => togglePlexFollow());
+  $('btn-plex-change').addEventListener('click', () => togglePlexFollow());
+  $('btn-plex-follow-cancel').addEventListener('click', () => closePlexFollow());
+  $('btn-plex-follow-apply').addEventListener('click', () => applyPlexFollow());
+  $('btn-plex-sync').addEventListener('click', () => syncPlexNow());
+  $('btn-plex-detach').addEventListener('click', () => detachPlex());
+  for (const radio of document.querySelectorAll('input[name="plex-order"]')) {
+    radio.addEventListener('change', (event) => applyPlexOrder(event.target.value === 'shuffle'));
+  }
 
   $('btn-start').addEventListener('click', () => lifecycle(state.selected, 'start'));
   $('btn-stop').addEventListener('click', () => lifecycle(state.selected, 'stop'));

@@ -428,6 +428,27 @@ relay's internal hostname resolves nowhere on their machine.
 | POST | `/api/channels/{name}/bumpers/generate` | `202`, synthesise |
 | GET | `/api/channels/{name}/bumpers/{id}/preview` | audio for browser playback |
 
+## Plex playlists
+
+A channel may follow one Plex audio playlist of any user with access to the
+server in `PLEX_URL`. See `config.md` for the `plex:` block and
+`api-reference.md` for full shapes. No response ever contains a Plex token.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/plex` | configured / reachable, sync settings |
+| GET | `/api/plex/users` | owner (`id: null`), Home profiles, shared users |
+| GET | `/api/plex/users/{owner\|id}/playlists` | that user's audio playlists |
+| GET | `/api/channels/{name}/plex` | source, `shuffle`, `syncing`, last sync status |
+| PUT | `/api/channels/{name}/plex` | `202`, follow `{user_id, playlist, shuffle?}` and sync |
+| DELETE | `/api/channels/{name}/plex` | stop following; files and tracks kept |
+| POST | `/api/channels/{name}/plex/sync` | `202`, sync now |
+
+`POST /api/channels` accepts the same `plex` object. While a channel follows
+Plex, a change to `audio.tracks` is `409 plex_managed`; `shuffle` stays
+editable. A follow requested while a sync runs is applied by a second sync
+straight after. Progress is `job.progress` with `"job": "plex:<name>"`.
+
 ## System
 
 | Method | Path | Purpose |

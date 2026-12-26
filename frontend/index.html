@@ -256,13 +256,76 @@
 
       <!-- Audio --------------------------------------------------------- -->
       <div class="tabpanel" data-panel="audio" hidden>
-        <div class="editor">
+        <section class="card-flat plex-panel" id="plex-panel" aria-labelledby="plex-panel-title" hidden>
+          <div class="pane-head">
+            <h3 id="plex-panel-title">Plex</h3>
+            <span class="chip" id="plex-state" hidden></span>
+          </div>
+
+          <div id="plex-following" hidden>
+            <p class="plex-source">Follows Plex playlist
+              <strong id="plex-title"></strong> <span class="muted" id="plex-user"></span></p>
+            <p class="small muted" id="plex-last"></p>
+            <div class="plex-progress" id="plex-progress" hidden>
+              <progress id="plex-progress-bar" aria-label="Plex sync progress"></progress>
+              <span class="small num" id="plex-progress-text"></span>
+            </div>
+            <ul class="plex-warnings small" id="plex-warnings" aria-label="Sync warnings" hidden></ul>
+            <p class="inline-error" id="plex-error" hidden></p>
+            <div class="row plex-actions">
+              <fieldset class="order-pick" id="plex-order">
+                <legend>play order</legend>
+                <label class="inline"><input type="radio" name="plex-order" value="ordered"> Playlist order</label>
+                <label class="inline"><input type="radio" name="plex-order" value="shuffle"> Shuffle</label>
+              </fieldset>
+              <span class="spacer"></span>
+              <button type="button" id="btn-plex-sync">Sync now</button>
+              <button type="button" id="btn-plex-change" aria-controls="plex-follow" aria-expanded="false">Change playlist…</button>
+              <button type="button" id="btn-plex-detach" class="danger">Detach from Plex</button>
+            </div>
+            <p class="small muted">
+              Plex owns this track list. Edit the playlist in Plex, or detach to edit tracks here &mdash;
+              detaching keeps the copied files and the current list.
+            </p>
+          </div>
+
+          <div class="row" id="plex-idle" hidden>
+            <span class="small muted" id="plex-idle-text"></span>
+            <span class="spacer"></span>
+            <button type="button" id="btn-plex-follow" aria-controls="plex-follow" aria-expanded="false">Follow a Plex playlist…</button>
+          </div>
+
+          <div class="plex-picker" id="plex-follow" hidden>
+            <div class="form-grid">
+              <label>Plex user
+                <select id="plex-follow-user"></select>
+              </label>
+              <label>playlist
+                <select id="plex-follow-playlist"></select>
+              </label>
+            </div>
+            <fieldset class="order-pick">
+              <legend>play order</legend>
+              <label class="inline"><input type="radio" name="plex-follow-order" value="ordered" checked> Playlist order</label>
+              <label class="inline"><input type="radio" name="plex-follow-order" value="shuffle"> Shuffle</label>
+            </fieldset>
+            <p class="small muted" id="plex-follow-note"></p>
+            <p class="inline-error" id="plex-follow-error" hidden></p>
+            <div class="row">
+              <span class="spacer"></span>
+              <button type="button" id="btn-plex-follow-cancel">Cancel</button>
+              <button type="button" id="btn-plex-follow-apply" class="primary" disabled>Follow playlist</button>
+            </div>
+          </div>
+        </section>
+
+        <div class="editor" id="audio-editor">
           <div class="editor-col">
             <div class="pane-head">
               <h3>Playlist <span class="muted num" id="playlist-count"></span></h3>
               <span class="chip" id="playlist-dirty" data-tone="warn" hidden>unsaved</span>
             </div>
-            <p class="small muted">Order is the play order. PUT replaces the whole list.</p>
+            <p class="small muted" id="playlist-note">Order is the play order. PUT replaces the whole list.</p>
             <ul class="pick-list" id="playlist-selected"></ul>
 
             <div class="onair-pick" id="onair-pick" hidden>
@@ -276,7 +339,7 @@
               <ul class="pick-list onair-list" id="onair-tracks"></ul>
             </div>
           </div>
-          <div class="editor-col">
+          <div class="editor-col" id="audio-library">
             <div class="pane-head">
               <h3>Available audio</h3>
               <button type="button" class="tiny" id="btn-playlist-add-all" disabled>Add all</button>
@@ -326,7 +389,7 @@
           </div>
         </div>
         <div class="row editor-bar">
-          <label class="inline"><input type="checkbox" id="audio-shuffle"> shuffle</label>
+          <label class="inline" id="audio-shuffle-label"><input type="checkbox" id="audio-shuffle"> shuffle</label>
           <label class="inline">crossfade <input type="number" id="audio-crossfade" min="0" max="30" step="0.5" class="num-input"> s</label>
           <span class="spacer"></span>
           <button id="btn-playlist-revert" type="button">Revert</button>
@@ -603,7 +666,7 @@
     <h2 id="confirm-title">Confirm</h2>
     <p class="small" id="confirm-body"></p>
     <div class="consequence">
-      <span class="chip" data-tone="warn">not a live change</span>
+      <span class="chip" data-tone="warn" id="confirm-chip">not a live change</span>
       <span class="small" id="confirm-cost"></span>
     </div>
     <p class="small muted" id="confirm-note"></p>
@@ -666,6 +729,29 @@
         <select id="create-viz"></select>
       </label>
     </div>
+    <fieldset class="source-pick">
+      <legend>audio source</legend>
+      <label class="inline"><input type="radio" name="create-source" value="local" checked> Local files</label>
+      <label class="inline"><input type="radio" name="create-source" value="plex" id="create-source-plex"> Plex playlist</label>
+      <p class="small muted" id="create-plex-unavailable" hidden></p>
+      <div class="plex-picker" id="create-plex" hidden>
+        <div class="form-grid">
+          <label>Plex user
+            <select id="create-plex-user"></select>
+          </label>
+          <label>playlist
+            <select id="create-plex-playlist"></select>
+          </label>
+        </div>
+        <fieldset class="order-pick">
+          <legend>play order</legend>
+          <label class="inline"><input type="radio" name="create-plex-order" value="ordered" checked> Playlist order</label>
+          <label class="inline"><input type="radio" name="create-plex-order" value="shuffle"> Shuffle</label>
+        </fieldset>
+        <p class="small muted" id="create-plex-note"></p>
+        <p class="inline-error" id="create-plex-error" hidden></p>
+      </div>
+    </fieldset>
     <p class="small muted">
       The YouTube stream key is not set here. Put it in
       <span class="num">channels/&lt;name&gt;/.env</span> as

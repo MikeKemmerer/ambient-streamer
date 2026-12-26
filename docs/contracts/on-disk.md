@@ -16,6 +16,8 @@ ambient-streamer/
     ├── config.yaml               channel live config              (gitignored)
     ├── bumpers.yaml              bumper source text               (TRACKED)
     ├── audio/  images/  bumpers/
+    ├── audio/plex/               tracks copied from a Plex playlist   (generated)
+    ├── plex-sync.json            last Plex sync result                (generated)
     ├── profiles/<image>.json     profiles for this channel's images
     ├── playlist.m3u              generated
     ├── images.list               generated
@@ -24,6 +26,13 @@ ambient-streamer/
 
 `bumpers.yaml` is the only tracked file in a channel directory: it is small,
 human-written, and the generated audio can always be recreated from it.
+
+Files in `audio/plex/` are named `Artist - Title (plex <ratingKey>).<ext>`. The
+key is what a sync matches on, so a file is never re-downloaded or renamed when
+its Plex metadata changes; files whose key has left the playlist are deleted,
+but only after the new `playlist.m3u` is in place. Each download lands as
+`.<key>.part` and is renamed into place only once it is complete and its magic
+bytes match its extension.
 
 ## Container mounts
 

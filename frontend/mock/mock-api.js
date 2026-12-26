@@ -295,6 +295,192 @@ db.get('lofi').delivery.stream_key = 'seeded-key-lofi';
 db.get('chant').delivery.stream_key = 'seeded-key-chant';
 db.get('chant').delivery.fps = 30;
 
+// --------------------------------------------------------------------------
+// Plex fixtures. Fictional people and playlists only.
+//
+// ?mock&plex=off reads as "PLEX_URL/PLEX_TOKEN not set", ?mock&plex=down as an
+// unreachable server; window.__mockPlex overrides either at runtime, and
+// window.__mockPlexFail = true makes the next sync fail.
+// --------------------------------------------------------------------------
+
+const PLEX_SERVER = { server: 'Example Media Server', version: '1.40.0', sync_minutes: 30, max_tracks: 500 };
+
+const PLEX_USERS = [
+  { id: 101, name: 'Jordan Example', owner: false, home: true, managed: false },
+  { id: null, name: 'Owner Example', owner: true, home: true, managed: false },
+  { id: 102, name: 'Kids Example', owner: false, home: true, managed: true },
+  { id: 103, name: 'Sam Example', owner: false, home: false, managed: false },
+];
+
+function plexTracks(prefix, count) {
+  return Array.from({ length: count }, (_, i) => `${prefix} ${String(i + 1).padStart(2, '0')}`);
+}
+
+// Keyed by the URL form of the user: 'owner' or the numeric id.
+const PLEX_PLAYLISTS = {
+  owner: [
+    { key: '2001', title: 'Evening Calm', smart: false, items: plexTracks('Evening Calm', 8) },
+    { key: '2002', title: 'Rainy Morning', smart: true, items: plexTracks('Rainy Morning', 12) },
+    { key: '2003', title: 'Empty Example', smart: false, items: [] },
+  ],
+  101: [
+    { key: '2101', title: 'Night Drift', smart: false, items: plexTracks('Night Drift', 6) },
+    { key: '2102', title: 'Focus Hours', smart: true, items: plexTracks('Focus Hours', 15) },
+  ],
+  102: [{ key: '2201', title: 'Bedtime Songs', smart: false, items: plexTracks('Bedtime Song', 5) }],
+  103: [],
+};
+
+const plexSyncs = new Set();
+
+function plexMode() {
+  return window.__mockPlex || new URLSearchParams(location.search).get('plex') || 'ok';
+}
+
+function plexKey(userId) {
+  return userId === null || userId === undefined ? 'owner' : String(userId);
+}
+
+function plexUser(userId) {
+  return PLEX_USERS.find((user) => plexKey(user.id) === plexKey(userId)) || null;
+}
+
+function plexPlaylist(userId, key) {
+  return (PLEX_PLAYLISTS[plexKey(userId)] || []).find((p) => p.key === String(key)) || null;
+}
+
+function plexPlaylistApi(playlist) {
+  return {
+    key: playlist.key,
+    title: playlist.title,
+    tracks: playlist.items.length,
+    smart: playlist.smart,
+    duration_ms: playlist.items.length * 214000,
+  };
+}
+
+/** Mirrors the backend's 409/404/502 ladder; returns a Response on failure. */
+function plexRefusal() {
+  if (plexMode() === 'off') return fail(409, 'plex_not_configured', 'PLEX_URL and PLEX_TOKEN are not set in .env');
+  if (plexMode() === 'down') return fail(502, 'plex_unreachable', 'Plex did not answer within 10 s');
+  return null;
+}
+
+function resolvePlex(body) {
+  const refusal = plexRefusal();
+  if (refusal) return { error: refusal };
+  if (!body || !/^[0-9]{1,12}$/.test(String(body.playlist || ''))) {
+    return { error: fail(422, 'validation_error', 'plex.playlist must be a numeric playlist key') };
+  }
+  const user = plexUser(body.user_id);
+  if (!user) return { error: fail(404, 'plex_not_found', `no Plex user ${body.user_id}`) };
+  const playlist = plexPlaylist(body.user_id, body.playlist);
+  if (!playlist) return { error: fail(404, 'plex_not_found', `no audio playlist ${body.playlist} for ${user.name}`) };
+  return { source: { user_id: user.id, user: user.name, playlist: playlist.key, title: playlist.title } };
+}
+
+function plexStatusBody(name) {
+  const entry = db.get(name);
+  return {
+    channel: name,
+    source: entry.config.plex || null,
+    shuffle: Boolean(entry.config.audio.shuffle),
+    syncing: plexSyncs.has(name),
+    status: entry.config.plex ? entry.plexStatus || null : null,
+  };
+}
+
+function plexEmit(name, data) {
+  emit('job.progress', { channel: name, job: `plex:${name}`, ...data });
+}
+
+function plexSync(name) {
+  const entry = db.get(name);
+  const source = entry && entry.config.plex;
+  if (!source || plexSyncs.has(name)) return false;
+  plexSyncs.add(name);
+  const playlist = plexPlaylist(source.user_id, source.playlist);
+  const items = playlist ? playlist.items : [];
+  // Like the backend, the status file is written when the sync ends; until
+  // then GET keeps answering with the previous result.
+  const report = {
+    state: 'running', started_at: now(), finished_at: '', playlist: source.playlist,
+    title: source.title, user: source.user, tracks: 0, total: items.length,
+    downloaded: 0, removed: 0, skipped: 0, warnings: [], error: '',
+  };
+  plexEmit(name, { status: 'running', done: 0, total: 0 });
+
+  const finish = (state, error = '') => {
+    plexSyncs.delete(name);
+    Object.assign(report, { state, error, finished_at: now() });
+    if (state === 'failed') report.tracks = entry.playlist.length;
+    entry.plexStatus = report;
+    plexEmit(name, {
+      status: state, tracks: report.tracks, downloaded: report.downloaded,
+      removed: report.removed, skipped: report.skipped, detail: error || undefined,
+    });
+  };
+
+  let done = 0;
+  const step = () => {
+    if (!db.has(name)) {
+      plexSyncs.delete(name);
+      return;
+    }
+    if (entry.config.plex !== source) {
+      finish('failed', "the channel's Plex playlist changed during the sync; not applied");
+      return;
+    }
+    if (window.__mockPlexFail) {
+      window.__mockPlexFail = false;
+      finish('failed', 'Plex did not answer within 10 s');
+      return;
+    }
+    if (!items.length) {
+      finish('failed', `${source.title} is empty; the current tracks are kept`);
+      return;
+    }
+    done += 1;
+    plexEmit(name, { status: 'running', done, total: items.length });
+    if (done < items.length) {
+      setTimeout(step, 300);
+      return;
+    }
+    const folder = `channels/${name}/audio/plex`;
+    const tracks = items.map((title, i) => `${folder}/${title} (plex ${Number(source.playlist) * 100 + i}).mp3`);
+    const before = new Set(entry.playlist);
+    report.downloaded = tracks.filter((t) => !before.has(t)).length;
+    report.removed = entry.playlist.filter((t) => t.startsWith(`${folder}/`) && !tracks.includes(t)).length;
+    report.tracks = tracks.length;
+    entry.playlist = tracks;
+    entry.config.audio.tracks = tracks;
+    entry.watched.audio = [];
+    finish('ok');
+  };
+  setTimeout(step, 500);
+  return true;
+}
+
+// deepspace follows a Plex playlist; its last sync skipped one file.
+(() => {
+  const entry = db.get('deepspace');
+  const playlist = plexPlaylist(101, '2101');
+  entry.config.plex = { user_id: 101, user: 'Jordan Example', playlist: '2101', title: 'Night Drift' };
+  entry.playlist = playlist.items.slice(0, 5)
+    .map((title, i) => `channels/deepspace/audio/plex/${title} (plex ${210100 + i}).mp3`);
+  entry.config.audio.tracks = [...entry.playlist];
+  entry.watched.audio = [];
+  entry.plexStatus = {
+    state: 'partial',
+    started_at: new Date(Date.now() - 26 * 60000).toISOString(),
+    finished_at: new Date(Date.now() - 25 * 60000).toISOString(),
+    playlist: '2101', title: 'Night Drift', user: 'Jordan Example',
+    tracks: 5, total: 6, downloaded: 0, removed: 0, skipped: 1,
+    warnings: ['skipped "Night Drift 06": the file Plex sent is not the audio its name claims'],
+    error: '',
+  };
+})();
+
 /**
  * A public channel serves an operator-sized preview; an internal one serves its
  * own full size, because for it the local rendition is the whole product.
@@ -725,6 +911,28 @@ async function route(url, init) {
   }
   if (path === '/api/media/upload' && method === 'POST') return upload(form);
 
+  if (path === '/api/plex' && method === 'GET') {
+    const base = { configured: false, sync_minutes: PLEX_SERVER.sync_minutes, max_tracks: PLEX_SERVER.max_tracks };
+    if (plexMode() === 'off') return json({ ...base, detail: 'PLEX_URL and PLEX_TOKEN are not set in .env' });
+    if (plexMode() === 'down') return json({ ...base, configured: true, reachable: false, detail: 'Plex did not answer within 10 s' });
+    return json({ ...base, configured: true, reachable: true, server: PLEX_SERVER.server, version: PLEX_SERVER.version });
+  }
+  if (path === '/api/plex/users' && method === 'GET') {
+    return plexRefusal() || json({ users: PLEX_USERS });
+  }
+  const plexList = path.match(/^\/api\/plex\/users\/([^/]+)\/playlists$/);
+  if (plexList && method === 'GET') {
+    const refusal = plexRefusal();
+    if (refusal) return refusal;
+    const key = decodeURIComponent(plexList[1]);
+    if (key !== 'owner' && !/^[1-9][0-9]*$/.test(key)) {
+      return fail(400, 'invalid_plex_user', "user must be 'owner' or a Plex user id");
+    }
+    const user = PLEX_USERS.find((u) => plexKey(u.id) === key);
+    if (!user) return fail(404, 'plex_not_found', `no Plex user ${key}`);
+    return json({ user_id: user.id, playlists: (PLEX_PLAYLISTS[key] || []).map(plexPlaylistApi) });
+  }
+
   if (path === '/api/channels' && method === 'GET') {
     return json({
       channels: [...db.values()].map(summary),
@@ -744,6 +952,12 @@ async function route(url, init) {
       return fail(400, 'invalid_name', 'Channel name must be lowercase letters, digits, dash or underscore.');
     }
     if (db.has(name)) return fail(409, 'exists', `Channel ${name} already exists.`);
+    let plexSource = null;
+    if (body.plex) {
+      const resolved = resolvePlex(body.plex);
+      if (resolved.error) return resolved.error;
+      plexSource = resolved.source;
+    }
     db.set(name, channel(name, {
       state: 'stopped', uptime_seconds: 0, current_track: null, next_track: null, current_slide: null,
       visualization: body.visualization ? body.visualization.active : 'showfreqs-bars',
@@ -762,7 +976,21 @@ async function route(url, init) {
       schedule: { timezone: 'UTC', rules: [] },
     }, [], []));
     statusEvent(name);
-    return json({ name, created: true }, 201);
+    if (plexSource) {
+      const created = db.get(name);
+      created.config.plex = plexSource;
+      if (typeof body.plex.shuffle === 'boolean') created.config.audio.shuffle = body.plex.shuffle;
+      plexSync(name);
+    }
+    return json({
+      name,
+      created: true,
+      state: 'stopped',
+      plex: plexSource,
+      next: plexSource
+        ? `wait for the Plex sync to finish, then POST /api/channels/${name}/start`
+        : `add audio to channels/${name}/audio, then POST /api/channels/${name}/start`,
+    }, 201);
   }
 
   const match = path.match(/^\/api\/channels\/([^/]+)(?:\/(.+))?$/);
@@ -800,6 +1028,10 @@ async function route(url, init) {
   }
 
   if (!tail && method === 'PATCH') {
+    if (entry.config.plex && body && body.audio && Array.isArray(body.audio.tracks)
+        && JSON.stringify(body.audio.tracks) !== JSON.stringify(entry.playlist)) {
+      return fail(409, 'plex_managed', `this channel's tracks follow the Plex playlist '${entry.config.plex.title}'`);
+    }
     const previousVizEnabled = entry.config.visualization.enabled !== false;
     for (const [key, value] of Object.entries(body || {})) {
       entry.config[key] = value && typeof value === 'object' && !Array.isArray(value)
@@ -927,17 +1159,49 @@ async function route(url, init) {
     return json({ accepted: true, channel: name, action: tail.replace('/', '_') }, 202);
   }
 
+  if (tail === 'plex') {
+    if (method === 'GET') return json(plexStatusBody(name));
+    if (method === 'PUT') {
+      const resolved = resolvePlex(body);
+      if (resolved.error) return resolved.error;
+      entry.config.plex = resolved.source;
+      if (typeof body.shuffle === 'boolean') entry.config.audio.shuffle = body.shuffle;
+      plexSync(name);
+      return json({ accepted: true, action: 'plex_sync', ...plexStatusBody(name) }, 202);
+    }
+    if (method === 'DELETE') {
+      if (!entry.config.plex) return fail(409, 'not_plex_channel', `${name} does not follow a Plex playlist`);
+      entry.config.plex = null;
+      return json({ channel: name, detached: true, tracks: entry.playlist.length });
+    }
+  }
+
+  if (tail === 'plex/sync' && method === 'POST') {
+    if (!entry.config.plex) return fail(409, 'not_plex_channel', `${name} does not follow a Plex playlist`);
+    if (plexMode() === 'off') return plexRefusal();
+    const started = plexSync(name);
+    return json({ accepted: true, action: 'plex_sync', started, ...plexStatusBody(name) }, 202);
+  }
+
   if (tail === 'playlist') {
     if (method === 'GET') {
       return json({
         tracks: entry.playlist,
+        shuffle: Boolean(entry.config.audio.shuffle),
         watched: entry.watched.audio,
         resolved: entry.playlist,
         container_paths: entry.playlist.map((p) => `/media/channel/${p}`),
       });
     }
-    entry.playlist = Array.isArray(body && body.tracks) ? body.tracks : [];
-    if (!entry.playlist.length) return fail(400, 'empty_selection', 'A channel with no audio cannot stream.');
+    const tracks = Array.isArray(body && body.tracks) ? body.tracks : [];
+    if (entry.config.plex && JSON.stringify(tracks) !== JSON.stringify(entry.playlist)) {
+      return fail(409, 'plex_managed',
+        `this channel's tracks follow the Plex playlist '${entry.config.plex.title}'; `
+        + 'edit the playlist in Plex, or detach it to edit tracks here');
+    }
+    if (!tracks.length) return fail(400, 'empty_selection', 'A channel with no audio cannot stream.');
+    entry.playlist = tracks;
+    if (typeof body.shuffle === 'boolean') entry.config.audio.shuffle = body.shuffle;
     return json({ tracks: entry.playlist }, 202);
   }
 
