@@ -218,11 +218,11 @@ async def channel_status(
         else None
     )
 
-    if not detail:
-        now: dict[str, Any] = {}
-    elif composer:
+    # Summaries carry it too: the UIs merge summaries over what they know, so
+    # leaving it out blanked every channel card's track on each refresh.
+    if composer and containers.composer.running:
         now = parse_now_json(await state.supervisor.read_run_file(name, "now.json"))
-    elif containers.liquidsoap.running:
+    elif not composer and containers.liquidsoap.running:
         try:
             now = await asyncio.to_thread(
                 liqctl.now_playing, liqctl.liquidsoap_host(name), name
