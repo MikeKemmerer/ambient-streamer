@@ -76,11 +76,15 @@ third less CPU.
 -f image2pipe -framerate $PRODUCER_FPS -i pipe:0
 ```
 
-then, in the filtergraph, before anything else:
+then, in the filtergraph:
 
 ```
 fps=$OUT_FPS:start_time=0,realtime
 ```
+
+Conform slides to `yuv420p` **before** `fps`, and grade them there too when there
+is no visualization layer. Everything after `fps` runs once per output frame, so
+at 10 → 30 fps the same work costs three times as much for identical pixels.
 
 ### `realtime` is mandatory
 

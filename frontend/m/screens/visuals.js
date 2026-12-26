@@ -229,7 +229,9 @@ export function mountVisuals(host, ctx) {
     const power = switchRow({
       label: 'Visualization on',
       hint: running
-        ? 'Starts or stops only the visualizer child. The stream keeps running on a transparent fallback.'
+        ? ((state.channels.get(name) || {}).visualization_layer === false
+          ? 'Turning it on restarts the channel: this compositor was started without it to save CPU.'
+          : 'Starts or stops only the visualizer child. The stream keeps running.')
         : 'Saved now and applied the next time the channel starts.',
       checked: enabled,
       onChange: (on) => {
@@ -419,7 +421,7 @@ export function mountVisuals(host, ctx) {
       }
       if (topics.has('status')) {
         const ch = state.channels.get(name) || {};
-        const sig = `${ch.state}|${ch.visualization}|${ch.visualization_enabled}`;
+        const sig = `${ch.state}|${ch.visualization}|${ch.visualization_enabled}|${ch.visualization_layer}`;
         if (sig !== ui.vizSig) {
           ui.vizSig = sig;
           viz.refresh();

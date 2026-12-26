@@ -51,7 +51,7 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 // envelope keys (channel, at) never end up rendered as status.
 const STATUS_KEYS = [
   'state', 'health', 'uptime_seconds', 'current_track', 'next_track', 'current_slide',
-  'visualization', 'visualization_enabled', 'encoder', 'encoder_requested', 'fps', 'speed',
+  'visualization', 'visualization_enabled', 'visualization_layer', 'encoder', 'encoder_requested', 'fps', 'speed',
   'bitrate_kbps', 'cpu_cores', 'liquidsoap_buffer', 'rtmp', 'hls', 'composer',
 ];
 
@@ -2202,7 +2202,9 @@ function syncVizPower() {
   const description = $('viz-power-description');
   if (description) {
     description.textContent = running
-      ? 'On starts the selected visualizer child; off stops only that child. The framekeeper supplies a transparent fallback throughout, so the compositor and stream continue without a restart. The selected plugin is remembered while off.'
+      ? (needsVizLayer(name)
+        ? 'This compositor was started without a visualization layer, which saves CPU. Turning it on replaces the compositor: roughly a 1s gap and a new YouTube ingest session.'
+        : 'On starts the selected visualizer child; off stops only that child, so the stream continues either way. After off, the next channel restart also drops the idle layer and frees its CPU.')
       : 'Choose whether the selected visualizer starts with the channel. This setting is saved now and applies on the next start.';
   }
 
@@ -2214,7 +2216,7 @@ function syncVizPower() {
   const active = (config(name).visualization || {}).active || '';
   if (!desired) {
     note.textContent = running
-      ? `Off. ${active || 'The selected visualization'} is remembered; switching on starts only its visualizer child.`
+      ? `Off. ${active || 'The selected visualization'} is remembered for when it is switched back on.`
       : `Off. ${active || 'The selected visualization'} is remembered for the next start.`;
     return;
   }
@@ -2223,9 +2225,30 @@ function syncVizPower() {
     : 'On. The selected visualizer child will start with the channel.';
 }
 
+/** The running compositor has no layer to draw on, so turning it on replaces it. */
+function needsVizLayer(name) {
+  return channelIsRunning(name)
+    && (state.channels.get(name) || {}).visualization_layer === false;
+}
+
 async function applyVizEnabled(target) {
   const name = state.selected;
   if (!name) return;
+  if (target && needsVizLayer(name)) {
+    const ok = await confirmRestart({
+      title: `Turn the visualization on for ${name}?`,
+      body: 'The compositor was started without a visualization layer to save CPU, and its '
+        + 'filtergraph is fixed at launch, so it has to be replaced.',
+      cost: 'The channel restarts make-before-break: roughly a 1s gap on air, and a new YouTube ingest session.',
+      note: 'The visualization costs substantially more CPU while it is on. Turning it off again does not interrupt the stream.',
+      okText: `Restart ${name} with the visualization`,
+    });
+    if (!ok) {
+      $('viz-enabled').checked = vizEnabled(name);
+      syncVizPower();
+      return;
+    }
+  }
   state.vizPowerDesired.set(name, target);
   syncVizPower();
   drainVizPower(name);
@@ -2260,7 +2283,9 @@ async function drainVizPower(name) {
         target,
         label: `visualization ${target ? 'on' : 'off'}`,
         success: target
-          ? 'visualizer child started; compositor and stream unchanged'
+          ? (result && result.composer_restarted
+            ? 'compositor replaced and visualizer child started'
+            : 'visualizer child started; compositor and stream unchanged')
           : 'visualizer child stopped; compositor and stream unchanged',
       });
       if (!queued) {

@@ -33,7 +33,7 @@ run_case() {
     -e PUBLISH_VIDEO="$video" \
     -e PUBLISH_AUDIO="$audio" \
     -e WIDTH=1280 -e HEIGHT=720 -e FPS=30 \
-    -e VISUALIZATION=off \
+    -e VIZ_LAYER=off \
     -e RELAY_RTMP="rtmp://127.0.0.1:1/none" \
     -e AUDIO_URL="http://127.0.0.1:1/none" \
     -e RUN_DIR=/run/probe \

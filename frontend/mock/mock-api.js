@@ -769,6 +769,7 @@ function summary(entry) {
   return {
     ...entry.status,
     visualization_enabled: (entry.config.visualization || {}).enabled !== false,
+    visualization_layer: entry.vizLayer ?? (entry.config.visualization || {}).enabled !== false,
     delivery: targets,
     youtube: targets.includes('youtube'),
     // An internal channel has no YouTube leg, so "disconnected" would read as
@@ -1097,9 +1098,13 @@ async function route(url, init) {
       const enabled = entry.config.visualization.enabled !== false;
       const running = entry.status.state !== 'stopped';
       const action = enabled ? 'start' : 'stop';
+      // Off leaves the running compositor's layer in place; on adds one if missing.
+      const replaces = running && enabled && entry.vizLayer === false;
+      if (running) entry.vizLayer = true;
       const generation = running
         ? queueVisualizer(name, action,
-            `visualizer child ${action === 'start' ? 'started' : 'stopped'}; compositor and stream unchanged`,
+            replaces ? 'compositor replaced and visualizer child started'
+              : `visualizer child ${action === 'start' ? 'started' : 'stopped'}; compositor and stream unchanged`,
             { enabled })
         : null;
       if (!running) {
@@ -1115,7 +1120,7 @@ async function route(url, init) {
         visualizer_action: running ? action : null,
         generation,
         state: running ? 'queued' : 'saved',
-        compositor_restarted: false,
+        composer_restarted: replaces,
         detail: running
           ? `visualizer child ${action} queued; compositor and stream unchanged`
           : 'saved for the next channel start',

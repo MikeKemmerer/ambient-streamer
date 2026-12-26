@@ -6,6 +6,31 @@ The program compositor must not instantiate visualization plugins. It consumes
 one fixed raw-video layer for its entire lifetime. A framekeeper produces that
 layer continuously while restartable visualizer children connect and disconnect.
 
+## The layer is a launch-time choice
+
+`VIZ_LAYER` in the composer's environment decides whether the graph has the
+layer. The template renders it from `visualization.enabled`; only exactly `off`
+drops the layer, its input and the framekeeper. An idle layer is not free:
+
+| 1080p30, encoder excluded | CPU | Program picture |
+|---|---|---|
+| layer present, no child running (before 0.3.0) | 1.81 cores | reference |
+| layer present, no child running | 1.46 cores | 69 dB PSNR with a visualization drawn |
+| no layer | **0.58 cores** | **bit-identical** |
+
+**Measured** on the 7-core host with the real entrypoint, 10 fps slides, one 3 s
+crossfade every 9 s.
+
+The graph is fixed at launch, so the running container is the authority on
+whether it has a layer, never the config. The backend reads `VIZ_LAYER` from the
+container; a composer without the variable predates it and has a layer.
+
+- **Turning the visualization off never replaces the compositor.** Only the child
+  stops; the idle layer goes away at the next compositor start.
+- **Turning it on replaces the compositor only when it has no layer**, by the
+  usual make-before-break hand-over, then starts the child. That costs a new
+  YouTube ingest session, so the UI must ask first.
+
 ## Stable compositor input
 
 - Format: raw `yuv420p`, limited-range black fallback (`Y=16`, `U=V=128`).
@@ -18,8 +43,9 @@ layer continuously while restartable visualizer children connect and disconnect.
   transparent by the compositor's existing alpha derivation.
 
 The framekeeper starts with the composer and dies with it. Its PID is not a
-separate deployment unit. The program FFmpeg PID must remain unchanged when a
-visualizer starts, stops, crashes, is tuned, or is replaced.
+separate deployment unit. While the layer exists, the program FFmpeg PID must
+remain unchanged when a visualizer starts, stops, crashes, is tuned, or is
+replaced.
 
 ## Visualizer child
 
@@ -35,6 +61,8 @@ published audio.
 - Parameter change: recreate only `<channel>-visualizer`.
 - Layer opacity: command `lut@vizop y` on the stable compositor; no process restart.
 - `visualization.enabled=false`: stop only `<channel>-visualizer`.
+- `visualization.enabled=true`: start `<channel>-visualizer`, replacing the
+  compositor first if it was launched without the layer.
 - Child crash or startup failure: the compositor continues with transparent
   fallback; the failure never enters the compositor watchdog restart path.
 - Container restart policy provides bounded retry/backoff; the backend reports

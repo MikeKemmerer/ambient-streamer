@@ -24,7 +24,8 @@
 #
 # Three containers. Liquidsoap owns audio and may restart freely; Icecast's
 # fallback mount absorbs it. The visualizer is also restartable and feeds one
-# capped raw-video layer through the compositor's framekeeper. The compositor
+# capped raw-video layer through the compositor's framekeeper, when the channel
+# has its visualization on. The compositor
 # must NOT restart — its filtergraph is fixed at launch.
 #
 # An MP3-only channel renders Liquidsoap alone; listeners take its Icecast mount.
@@ -153,6 +154,9 @@ services:
       # to YouTube, so it has no reason to hold the credential — and holding it
       # would expose it through `docker inspect` on every channel container.
       ENCODER: ${ENCODER:-{{ encoder | default('libx264') }}}
+      # Off builds the graph without the visualization layer, which costs about a
+      # core at 1080p even when idle. Turning it back on replaces the compositor.
+      VIZ_LAYER: "{{ visualizer_enabled }}"
       # Standby: the overlay's timeline switch, flipped live over zmq. Unlike
       # stopping the child, this keeps the active child rendering.
       VIZ_VISIBLE: "{{ viz_visible }}"

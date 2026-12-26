@@ -41,6 +41,7 @@ Phase 0 measured what each hatch actually costs:
 | Image set / order | producer feeds `image2pipe` | 0 s, FFmpeg PID unchanged |
 | Colors | `zmq` runtime commands | one frame |
 | Visualization plugin | restartable child → framekeeper → stable layer input | transparent fallback, FFmpeg PID unchanged |
+| Visualization on, when the compositor was launched without the layer | make-before-break compositor replacement | ~1 s, and a new YouTube ingest session |
 | Liquidsoap restart | Icecast fallback mount | 0 s, 0.00 % silence |
 | Anything needing a real FFmpeg restart | MediaMTX relay | **seconds, and a new YouTube ingest session** |
 

@@ -114,8 +114,9 @@ images:
   fade_seconds: 2.0
 
 visualization:
-  # Off stops only the restartable visualizer child. The stable compositor keeps
-  # receiving transparent fallback from its framekeeper.
+  # Off stops only the restartable visualizer child, and the next compositor
+  # start leaves the visualization layer out, which is most of a channel's CPU.
+  # Turning it back on then replaces the compositor.
   enabled: true
   # Standby, and the only visualization on/off that is live. `enabled` decides
   # whether the branches exist and needs the graph rebuilt; this rides the
@@ -215,7 +216,7 @@ depends on the field:
 | `visualization.opacity` | `lut@vizop y` command. One frame. No process restart |
 | `color.*` | zmq commands. One frame |
 | `images.hold_seconds`, `fade_seconds` | launch-time environment, converted to frame counts once at producer start. **Applies on the next start** |
-| `visualization.enabled` | start or stop only the isolated visualizer child |
+| `visualization.enabled` | off: stop only the visualizer child. On: start it, **replacing the compositor first if it was launched without the layer** |
 | `visualization.hot_set` | deprecated compatibility field; preserved and ignored |
 | `visualization.parameters` | replace only the isolated visualizer child when active; otherwise just saved |
 | `resolution` | **requires a compositor restart** |

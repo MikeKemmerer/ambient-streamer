@@ -345,7 +345,7 @@ async def set_opacity(
 
     running = (await state.supervisor.containers(name)).composer.running
     sent = False
-    if running:
+    if running and await state.supervisor.has_visualization_layer(name):
         expression = f"(val-16)*1.16438356*{body.opacity:g}"
         try:
             message = build_message(OPACITY_TARGET, "y", expression)
@@ -356,7 +356,7 @@ async def set_opacity(
     detail = (
         "opacity changed on the running compositor; one frame, no gap"
         if sent
-        else "saved; it applies when the channel next starts"
+        else "saved; it applies when the visualization next starts"
     )
     await publish_visualization_event(
         state,

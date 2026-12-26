@@ -58,6 +58,8 @@ class FakeDocker:
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
         self.states: dict[str, str] = {}
+        # Container environment, one NAME=value per line.
+        self.envs: dict[str, str] = {}
         self.files: dict[str, str] = {}
         self.logs: dict[str, str] = {}
         # Keyed by a substring of the argv, e.g. an encoder name for a probe.
@@ -78,6 +80,8 @@ class FakeDocker:
             state = self.states.get(container)
             if state is None:
                 return CommandResult(tuple(args), 1, "", "No such object")
+            if "Config.Env" in joined:
+                return CommandResult(tuple(args), 0, self.envs.get(container, ""), "")
             return CommandResult(tuple(args), 0, state, "")
         if args[1:2] == ["exec"]:
             container = args[2]

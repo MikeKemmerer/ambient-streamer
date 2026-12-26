@@ -206,6 +206,62 @@ class VisualizerRuntimeTests(unittest.TestCase):
             process.stderr.close()
             self.assertIn("ffmpeg did not stop after SIGINT; sending SIGKILL", logs)
 
+    def test_composer_grades_slides_before_duplicating_them(self) -> None:
+        def launch(layer: str) -> tuple[str, list[str], Path]:
+            run_root = Path(temporary) / layer
+            arguments = Path(temporary) / f"{layer}.json"
+            subprocess.run(
+                ["bash", str(HERE / "entrypoint.sh")],
+                env={
+                    **os.environ,
+                    "CHANNEL_NAME": "test",
+                    "WIDTH": "1920",
+                    "HEIGHT": "1080",
+                    "VIZ_LAYER": layer,
+                    "RUN_ROOT": str(run_root),
+                    "RUN_DIR": str(run_root / "test"),
+                    "FFMPEG_BIN": str(fake_ffmpeg),
+                    "FFMPEG_ARGUMENTS": str(arguments),
+                    "PYTHON_BIN": sys.executable,
+                    "SLIDESHOW_BIN": str(idle),
+                    "FRAMEKEEPER_BIN": str(idle),
+                },
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=30,
+            )
+            run_dir = run_root / "test"
+            graph = (run_dir / "filtergraph.txt").read_text(encoding="utf-8")
+            return graph, json.loads(arguments.read_text(encoding="utf-8")), run_dir
+
+        with tempfile.TemporaryDirectory() as temporary:
+            idle = Path(temporary) / "idle.py"
+            idle.write_text("import sys\nsys.stdout.close()\n", encoding="utf-8")
+            fake_ffmpeg = Path(temporary) / "ffmpeg"
+            fake_ffmpeg.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, os, sys\n"
+                "open(os.environ['FFMPEG_ARGUMENTS'], 'w').write(json.dumps(sys.argv[1:]))\n"
+                "for name in [a for a in sys.argv if a.endswith('visualization.pipe')]:\n"
+                "    open(name, 'rb').read()\n",
+                encoding="utf-8",
+            )
+            fake_ffmpeg.chmod(0o700)
+
+            graph, argv, run_dir = launch("off")
+            self.assertNotIn("[2:v]", graph)
+            self.assertNotIn("overlay@viz", graph)
+            self.assertNotIn("rawvideo", argv)
+            self.assertLess(graph.index("eq@eq"), graph.index("fps=30:start_time=0,realtime"))
+            self.assertIn("zmq@ctl", graph)
+            self.assertEqual((run_dir / "viz-accent").read_text(encoding="utf-8").strip(), "")
+
+            graph, argv, run_dir = launch("on")
+            self.assertIn("rawvideo", argv)
+            self.assertLess(graph.index("alphamerge"), graph.index("scale=1920:1080"))
+            self.assertNotEqual((run_dir / "viz-accent").read_text(encoding="utf-8").strip(), "")
+
     def test_composer_cleanup_only_unlinks_owned_fifos(self) -> None:
         source = (HERE / "entrypoint.sh").read_text(encoding="utf-8")
 

@@ -325,6 +325,30 @@ def test_visualizer_lifecycle_targets_only_its_service(repo: Path) -> None:
     assert not any("lofi-composer" in call[-1:] for call in calls)
 
 
+def test_a_composer_without_the_layer_is_replaced_before_the_visualizer_starts(
+    repo: Path,
+) -> None:
+    docker = VisualizerDocker()
+    docker.states["lofi-composer"] = RUNNING_STATE
+    docker.envs["lofi-composer"] = "FPS=30\nVIZ_LAYER=off\n"
+
+    applied = asyncio.run(supervisor(repo, docker).start_visualizer("lofi"))
+
+    assert applied.applied
+    ups = [call[-1] for call in docker.compose_calls() if "up" in call]
+    assert ups == ["lofi-composer", "lofi-visualizer"]
+
+
+def test_stopping_the_visualizer_never_replaces_the_composer(repo: Path) -> None:
+    docker = VisualizerDocker()
+    docker.states["lofi-composer"] = RUNNING_STATE
+    docker.envs["lofi-composer"] = "VIZ_LAYER=off\n"
+
+    asyncio.run(supervisor(repo, docker).stop_visualizer("lofi"))
+
+    assert [call[-2:] for call in docker.compose_calls()] == [["stop", "lofi-visualizer"]]
+
+
 def test_stale_visualizer_generation_does_nothing(repo: Path) -> None:
     docker = VisualizerDocker()
     docker.states["lofi-composer"] = RUNNING_STATE
