@@ -35,6 +35,7 @@ import {
   makeSortable,
   metricTile,
   metricTone,
+  mp3Only,
   pickRow,
   renderKv,
   splitPath,
@@ -51,7 +52,7 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const STATUS_KEYS = [
   'state', 'health', 'uptime_seconds', 'current_track', 'next_track', 'current_slide',
   'visualization', 'visualization_enabled', 'encoder', 'encoder_requested', 'fps', 'speed',
-  'bitrate_kbps', 'cpu_cores', 'liquidsoap_buffer', 'rtmp', 'hls',
+  'bitrate_kbps', 'cpu_cores', 'liquidsoap_buffer', 'rtmp', 'hls', 'composer',
 ];
 
 // Fields GET /api/channels/{name} adds on top of the summary. They are not merged
@@ -431,6 +432,22 @@ function channelIsRunning(name) {
   return ['starting', 'running', 'degraded'].includes((state.channels.get(name) || {}).state);
 }
 
+/** MP3-only channels run Liquidsoap alone, so nothing visual exists to control. */
+function isMp3Only(name) {
+  return Boolean(name) && mp3Only({ delivery: deliveryOf(name).targets });
+}
+
+// Slides and Look drive the compositor; an MP3-only channel has none.
+const COMPOSER_TABS = ['slides', 'look'];
+
+function syncComposerTabs(audioOnly) {
+  for (const tab of document.querySelectorAll('.tab')) {
+    if (COMPOSER_TABS.includes(tab.dataset.tab)) tab.hidden = audioOnly;
+  }
+  const current = document.querySelector('.tab[aria-selected="true"]');
+  if (audioOnly && current && COMPOSER_TABS.includes(current.dataset.tab)) selectTab('overview');
+}
+
 function responseGeneration(result) {
   const generation = Number(result && result.generation);
   return Number.isInteger(generation) && generation > 0 ? generation : null;
@@ -589,27 +606,37 @@ function renderDetail() {
 
 function renderOverview(ch, cfg) {
   const running = channelIsRunning(state.selected);
+  const audioOnly = isMp3Only(state.selected);
   const heading = $('onair-heading');
   if (heading) heading.textContent = running ? 'Now on air' : 'Configured content';
-  $('btn-preview-start').disabled = !running;
+  // No compositor means no preview leg on the relay to play.
+  $('btn-preview-start').disabled = !running || audioOnly;
+  $('preview-audio-only').hidden = !audioOnly;
+  syncComposerTabs(audioOnly);
   // The status field reports the selected plugin whether or not it is being drawn.
   const vizOff = state.selected && !vizEnabled(state.selected);
   renderKv($('onair-kv'), [
     ['track', ch.current_track ? basename(ch.current_track) : DASH],
     ['next', ch.next_track ? basename(ch.next_track) : DASH],
-    ['slide', ch.current_slide ? basename(ch.current_slide) : DASH],
-    ['visualization', ch.visualization || DASH, vizOff ? '(off \u2014 selected, not rendering)' : ''],
-    ['preset', cfg.preset || 'none'],
-    ['color', cfg.color ? cfg.color.mode : DASH],
+    ...(audioOnly ? [] : [
+      ['slide', ch.current_slide ? basename(ch.current_slide) : DASH],
+      ['visualization', ch.visualization || DASH, vizOff ? '(off \u2014 selected, not rendering)' : ''],
+      ['preset', cfg.preset || 'none'],
+      ['color', cfg.color ? cfg.color.mode : DASH],
+    ]),
   ]);
 
   const substituted = Boolean(ch.encoder_requested && ch.encoder && ch.encoder_requested !== ch.encoder);
   const warnings = Array.isArray(ch.warnings) ? ch.warnings : [];
   renderKv($('pipeline-kv'), [
-    ['encoder', ch.encoder || DASH, substituted ? `(requested ${ch.encoder_requested} \u2014 probe failed)` : ''],
-    ['resolution', resolutionOf(state.selected) || DASH],
-    ['rtmp', ch.rtmp || DASH],
-    ['hls', ch.hls || DASH],
+    ...(audioOnly
+      ? [['compositor', 'none', '(MP3 only \u2014 Liquidsoap alone)']]
+      : [
+        ['encoder', ch.encoder || DASH, substituted ? `(requested ${ch.encoder_requested} \u2014 probe failed)` : ''],
+        ['resolution', resolutionOf(state.selected) || DASH],
+        ['rtmp', ch.rtmp || DASH],
+        ['hls', ch.hls || DASH],
+      ]),
     ['liquidsoap', ch.liquidsoap_buffer || DASH],
     ['uptime', ch.state === 'running' ? fmtUptime(ch.uptime_seconds) : DASH],
     ...(ch.fault ? [['fault', ch.fault, ch.fault_detail || '']] : []),
@@ -624,6 +651,10 @@ function renderOverview(ch, cfg) {
 
   const grid = $('metric-grid');
   clear(grid);
+  if (audioOnly) {
+    grid.append(metricTile('cores', fmtNum(ch.cpu_cores, 2)));
+    return;
+  }
   grid.append(
     metricTile('speed', fmtNum(ch.speed, 3, 'x'), metricTone('speed', ch.speed)),
     metricTile('fps', fmtNum(ch.fps, 1)),
@@ -688,11 +719,11 @@ async function applyResolution() {
 // --------------------------------------------------------------------------
 
 const ENCODERS = ['libx264', 'h264_nvenc', 'h264_qsv'];
-const TARGETS = ['youtube', 'video', 'audio'];
+const TARGETS = ['youtube', 'video', 'audio', 'mp3'];
 
 const DELIVERY_INPUTS = [
   'delivery-key', 'delivery-rtmp', 'delivery-encoder', 'delivery-fps', 'delivery-fps-default',
-  'target-youtube', 'target-video', 'target-audio', 'delivery-local', 'delivery-local-fps',
+  'target-youtube', 'target-video', 'target-audio', 'target-mp3', 'delivery-local', 'delivery-local-fps',
 ];
 
 /** The targets ticked in the form, in the order the API reports them. */
@@ -847,10 +878,13 @@ function syncDelivery() {
       + 'resolution and fps; the operator preview stays 640x360@15 either way.'
     : 'The internal video feed is off, so these only take effect if you turn it on.';
 
-  $('delivery-reach-note').textContent = chosen.length
-    ? 'Pick one or more. Anything without YouTube cannot reach it even with a key stored: the '
-      + 'compositor never publishes that relay path, so the publisher hook has nothing to fire on.'
-    : 'Pick at least one. A channel that delivers nowhere would render and encode into nothing.';
+  $('delivery-reach-note').textContent = !chosen.length
+    ? 'Pick at least one. A channel that delivers nowhere would render and encode into nothing.'
+    : chosen.every((target) => target === 'mp3')
+      ? 'MP3 only: the channel runs Liquidsoap alone \u2014 no compositor, preview, slides or '
+        + 'visuals \u2014 and listeners use its MP3 stream. Add any other target to bring the compositor back.'
+      : 'Pick one or more. Anything without YouTube cannot reach it even with a key stored: the '
+        + 'compositor never publishes that relay path, so the publisher hook has nothing to fire on.';
 
   $('delivery-effective').textContent =
     `In effect: ${base.encoder || DASH} at ${base.fps || DASH} fps. "Use default" hands the setting `

@@ -169,7 +169,13 @@ export function resolutionOf(name) {
 }
 
 export const ENCODERS = ['libx264', 'h264_nvenc', 'h264_qsv'];
-export const TARGETS = ['youtube', 'video', 'audio'];
+export const TARGETS = ['youtube', 'video', 'audio', 'mp3'];
+
+/** MP3 alone runs Liquidsoap only: no compositor, so no preview, slides or visuals. */
+export function isMp3Only(name) {
+  const targets = deliveryOf(name).targets;
+  return targets.length > 0 && targets.every((target) => target === 'mp3');
+}
 
 export function deliveryOf(name) {
   const detail = name ? state.details.get(name) || {} : {};

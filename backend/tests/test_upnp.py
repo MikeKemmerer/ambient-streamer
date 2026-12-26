@@ -48,6 +48,21 @@ def test_every_on_air_feed_becomes_a_playable_item_and_nothing_else():
     ]
 
 
+def test_an_mp3_only_station_becomes_one_audio_mpeg_item():
+    directory = {
+        "stations": [
+            {
+                "name": "radio",
+                "genre": "",
+                "feeds": [{"kind": "mp3", "url": "http://192.0.2.10:8888/listen/radio.mp3"}],
+            }
+        ]
+    }
+    items = upnp.items_from_directory(directory)
+    assert [(i.id, i.audio_only) for i in items] == [("radio.mp3", True)]
+    assert "audio/mpeg" in items[0].protocol
+
+
 def test_browse_root_lists_the_feeds_as_hls_items():
     headers, body = soap(
         "Browse", ObjectID="0", BrowseFlag="BrowseDirectChildren", Filter="*",

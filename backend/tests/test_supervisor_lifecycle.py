@@ -6,6 +6,7 @@ The rendering half of these tests predates Phase 3 and is unchanged.
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 
 import pytest
@@ -67,6 +68,35 @@ def test_start_brings_the_project_up(repo: Path, docker: FakeDocker) -> None:
     assert docker.compose_calls()[0][-3:] == ["up", "-d", "--remove-orphans"]
 
 
+def _mp3_only(repo: Path) -> None:
+    env = repo / "channels" / "lofi" / ".env"
+    env.write_text(env.read_text(encoding="utf-8") + "\nCHANNEL_DELIVERY=mp3\n", encoding="utf-8")
+
+
+def test_an_mp3_only_start_clears_a_leftover_composer_slot(
+    repo: Path, docker: FakeDocker
+) -> None:
+    """`--remove-orphans` drops the old composer from the live project, not `-next`."""
+    _mp3_only(repo)
+    asyncio.run(supervisor(repo, docker).start("lofi"))
+    calls = docker.compose_calls()
+    assert [flag_values(c, "--project-name")[0] for c in calls] == [
+        "ambient-lofi-next", "ambient-lofi"
+    ]
+    assert calls[1][-3:] == ["up", "-d", "--remove-orphans"]
+
+
+def test_an_mp3_only_restart_recreates_liquidsoap_in_place(
+    repo: Path, docker: FakeDocker
+) -> None:
+    _mp3_only(repo)
+    result = asyncio.run(supervisor(repo, docker).restart("lofi"))
+    assert result["took_over"] is True
+    up = docker.compose_calls()[-1]
+    assert flag_values(up, "--project-name") == ["ambient-lofi"]
+    assert up[-4:] == ["up", "-d", "--force-recreate", "--remove-orphans"]
+
+
 def test_start_registers_the_icecast_mount_once(repo: Path, docker: FakeDocker) -> None:
     """A channel missing from mounts.list has no fallback mount, so a Liquidsoap
     restart stalls its compositor."""
@@ -78,8 +108,28 @@ def test_start_registers_the_icecast_mount_once(repo: Path, docker: FakeDocker) 
     asyncio.run(sup.start("lofi"))
 
     assert mounts.read_text(encoding="utf-8").splitlines() == ["# header", "other", "lofi"]
-    hups = [call for call in docker.calls if call[1:4] == ["kill", "-s", "HUP"]]
+    hups = [call for call in docker.calls if call[1:2] == ["kill"]]
     assert hups == [["docker", "kill", "-s", "HUP", "ambient-icecast"]]
+    # No silence container to inspect: restarted both times, harmlessly.
+    assert len(docker.calls_matching("restart", "ambient-silence")) == 2
+
+
+def test_start_restarts_silence_only_when_mounts_list_is_newer(
+    repo: Path, docker: FakeDocker
+) -> None:
+    """It reads mounts.list once at start, and new-channel.sh edits it too."""
+    mounts = repo / "channels" / "mounts.list"
+    mounts.write_text("lofi\n", encoding="utf-8")
+    os.utime(mounts, (1_700_000_000, 1_700_000_000))
+    sup = supervisor(repo, docker)
+
+    docker.states["ambient-silence"] = "2023-11-14T22:13:21.123456789Z"
+    asyncio.run(sup.start("lofi"))
+    assert docker.calls_matching("restart", "ambient-silence") == []
+
+    docker.states["ambient-silence"] = "2023-11-14T22:13:19.5Z"
+    asyncio.run(sup.start("lofi"))
+    assert len(docker.calls_matching("restart", "ambient-silence")) == 1
 
 
 def test_visualizer_service_is_managed_in_the_channel_project(

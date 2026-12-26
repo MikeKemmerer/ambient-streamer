@@ -51,11 +51,15 @@ class DeliveryTarget(str, Enum):
 
     The value is also the relay path suffix for the two internal ones, so
     `video` is served at `<channel>/video/index.m3u8`.
+
+    `mp3` is the channel's plain Icecast mount, which Liquidsoap always feeds.
+    On its own it means no compositor at all: the channel runs Liquidsoap only.
     """
 
     YOUTUBE = "youtube"
     VIDEO = "video"
     AUDIO = "audio"
+    MP3 = "mp3"
 
 
 class ImageOrder(str, Enum):
@@ -413,10 +417,10 @@ class ChannelEnv(EnvModel):
     mount: str = Field(..., alias="CHANNEL_MOUNT", pattern=MOUNT)
     fallback_mount: str = Field(..., alias="CHANNEL_FALLBACK_MOUNT", pattern=MOUNT)
 
-    # Comma-separated subset of youtube,video,audio. Each one the composer is
-    # not told to publish is a relay path that never goes ready, which is what
-    # makes "this channel cannot reach YouTube" structural rather than a blank
-    # stream key.
+    # Comma-separated subset of youtube,video,audio,mp3. Each one the composer
+    # is not told to publish is a relay path that never goes ready, which is
+    # what makes "this channel cannot reach YouTube" structural rather than a
+    # blank stream key. `mp3` alone runs no composer at all.
     delivery: str = Field("", alias="CHANNEL_DELIVERY")
     # Superseded by `delivery`. None means unset, which is not the same as
     # False: a channel deliberately taken off YouTube must stay off it.

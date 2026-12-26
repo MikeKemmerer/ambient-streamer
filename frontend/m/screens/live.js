@@ -5,7 +5,7 @@ import { Preview } from '../../preview.js';
 import { basename, fmtNum, fmtUptime, metricTone } from '../../render.js';
 import { confirmLifecycle, skipTrack } from '../data/actions.js';
 import {
-  channelIsRunning, config, deliveryOf, isStopped, resolutionOf, state, vizEnabled,
+  channelIsRunning, config, deliveryOf, isMp3Only, isStopped, resolutionOf, state, vizEnabled,
 } from '../data/store.js';
 import {
   armButton, btn, callout, card, chip, copyText, el, switchRow,
@@ -68,6 +68,11 @@ export function mountLive(host, ctx) {
       engineLine,
     ],
   });
+  const audioOnlyCard = card({
+    title: 'Audio only \u2014 no preview',
+    subtitle: 'This channel delivers MP3 alone, so it runs no compositor: there is no picture, slide '
+      + 'or visualization to preview. Listen with the MP3 stream below.',
+  });
 
   // --- now on air (built once, updated in place) ---------------------------
   const nowTrack = el('span', { class: 'wrap', text: DASH });
@@ -76,6 +81,7 @@ export function mountLive(host, ctx) {
   const nowViz = el('span', { class: 'wrap', text: DASH });
   const nowLook = el('span', { class: 'wrap', text: DASH });
   const heading = el('h3', { class: 'card__title', text: 'Now on air' });
+  const visualFacts = [fact('Slide', nowSlide), fact('Visualization', nowViz), fact('Look', nowLook)];
   const skip = armButton({
     label: 'Skip track', armedLabel: 'Tap again to skip', icon: 'skip', variant: 'secondary', block: true, size: 'lg',
     onConfirm: () => skipTrack(name),
@@ -83,7 +89,7 @@ export function mountLive(host, ctx) {
   const nowCard = el('section', { class: 'card' }, [
     el('header', { class: 'card__head' }, [el('div', { class: 'card__titles' }, [heading])]),
     el('dl', { class: 'facts' }, [
-      fact('Track', nowTrack), fact('Next', nowNext), fact('Slide', nowSlide), fact('Visualization', nowViz), fact('Look', nowLook),
+      fact('Track', nowTrack), fact('Next', nowNext), ...visualFacts,
     ]),
     skip,
     el('p', { class: 'note', text: 'Skipping is audio only. The video never notices.' }),
@@ -126,13 +132,18 @@ export function mountLive(host, ctx) {
     })];
   });
 
-  host.append(el('div', { class: 'stack' }, [problems.node, nowCard, healthCard, previewCard, powerCard, feeds.node]));
+  host.append(el('div', { class: 'stack' }, [problems.node, nowCard, healthCard, previewCard, audioOnlyCard, powerCard, feeds.node]));
 
   function paint() {
     const ch = state.channels.get(name) || { name };
     const cfg = config(name);
     const running = channelIsRunning(name);
     const stopped = isStopped(name);
+    const audioOnly = isMp3Only(name);
+    previewCard.hidden = audioOnly;
+    audioOnlyCard.hidden = !audioOnly;
+    for (const node of visualFacts) node.hidden = audioOnly;
+    for (const key of ['speed', 'fps', 'bitrate']) tiles[key].hidden = audioOnly;
 
     heading.textContent = running ? 'Now on air' : 'Configured content';
     nowTrack.textContent = ch.current_track ? basename(ch.current_track) : DASH;
@@ -147,14 +158,18 @@ export function mountLive(host, ctx) {
     tiles.fps.set(fmtNum(ch.fps, 1));
     tiles.bitrate.set(typeof ch.bitrate_kbps === 'number' ? `${Math.round(ch.bitrate_kbps)}k` : DASH);
     tiles.cores.set(fmtNum(ch.cpu_cores, 2));
-    chips.replaceChildren(
-      chip(`rtmp ${ch.rtmp || DASH}`, metricTone('rtmp', ch.rtmp)),
-      chip(`hls ${ch.hls || DASH}`, metricTone('hls', ch.hls)),
-      chip(`audio ${ch.liquidsoap_buffer || DASH}`, metricTone('buffer', ch.liquidsoap_buffer)),
-      chip(ch.encoder || DASH, 'idle'),
-      chip(resolutionOf(name) || DASH, 'idle'),
-      chip(running && ch.state === 'running' ? `up ${fmtUptime(ch.uptime_seconds)}` : 'not running', 'idle'),
-    );
+    const upChip = chip(running && ch.state === 'running' ? `up ${fmtUptime(ch.uptime_seconds)}` : 'not running', 'idle');
+    const audioChip = chip(`audio ${ch.liquidsoap_buffer || DASH}`, metricTone('buffer', ch.liquidsoap_buffer));
+    chips.replaceChildren(...(audioOnly
+      ? [chip('MP3 only', 'idle'), audioChip, upChip]
+      : [
+        chip(`rtmp ${ch.rtmp || DASH}`, metricTone('rtmp', ch.rtmp)),
+        chip(`hls ${ch.hls || DASH}`, metricTone('hls', ch.hls)),
+        audioChip,
+        chip(ch.encoder || DASH, 'idle'),
+        chip(resolutionOf(name) || DASH, 'idle'),
+        upChip,
+      ]));
 
     bStart.disabled = !stopped;
     bStop.disabled = ch.state === 'stopped';
@@ -162,8 +177,8 @@ export function mountLive(host, ctx) {
     powerNote.textContent = stopped
       ? 'The channel is stopped. Starting it publishes to its delivery targets.'
       : 'The channel is running. Stop and restart interrupt the broadcast.';
-    startPreview.disabled = !running;
-    if (!running && preview.channel) preview.stop();
+    startPreview.disabled = !running || audioOnly;
+    if ((!running || audioOnly) && preview.channel) preview.stop();
   }
 
   paint();

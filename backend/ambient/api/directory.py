@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse
 from fastapi import APIRouter
 
 from ..main import AppState
+from ..models import ChannelState
 from .deps import get_state
 
 router = APIRouter(tags=["directory"])
@@ -41,13 +42,13 @@ MP3_MOUNT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 
 async def _stations(state: AppState, request: Request) -> list[dict[str, Any]]:
-    relay = await state.relay_paths()
-    if not relay:
-        return []
+    # MP3-only stations never touch the relay, so an empty listing is not the end.
+    relay = await state.relay_paths() or {}
 
-    # Built from the relay listing and the channel config only. This endpoint is
-    # unauthenticated, so it must not do work an anonymous caller could amplify:
-    # reading now.json would be a `docker exec` per channel per page load.
+    # Built from the relay listing, the channel config and the watchdog's cached
+    # verdicts only. This endpoint is unauthenticated, so it must not do work an
+    # anonymous caller could amplify: reading now.json would be a `docker exec`
+    # per channel per page load.
     base = f"{request.url.scheme}://{request.headers.get('host', '')}"
     stations: list[dict[str, Any]] = []
     for name in sorted(state.names()):
@@ -56,19 +57,27 @@ async def _stations(state: AppState, request: Request) -> list[dict[str, Any]]:
         except Exception:  # a broken channel must not blank the whole directory
             continue
 
-        feeds = [
-            {"kind": _KIND[rendition], "url": f"{base}/{name}/{rendition}/index.m3u8"}
-            for rendition in LISTENABLE
-            if (relay.get(f"{name}/{rendition}") or {}).get("ready")
-        ]
-        if not feeds:
-            continue
+        if channel.needs_composer:
+            feeds = [
+                {"kind": _KIND[rendition], "url": f"{base}/{name}/{rendition}/index.m3u8"}
+                for rendition in LISTENABLE
+                if (relay.get(f"{name}/{rendition}") or {}).get("ready")
+            ]
+            if not feeds:
+                continue
+        else:
+            verdict = state.watchdog.latest.get(name)
+            if verdict is None or verdict.state != ChannelState.RUNNING:
+                continue
+            feeds = []
         # The channel's raw Icecast mount, for players that cannot do HLS or that
         # only keep plain audio playing in the background (Xbox music apps). The
         # front door proxies only dot-free mounts, so Icecast's status pages stay out.
         mount = channel.env.mount.lstrip("/")
         if MP3_MOUNT.fullmatch(mount):
             feeds.append({"kind": "mp3", "url": f"{base}/listen/{mount}.mp3"})
+        if not feeds:
+            continue
 
         stations.append(
             {"name": name, "genre": channel.config.genre or "", "feeds": feeds}
@@ -100,8 +109,8 @@ def _render(stations: list[dict[str, Any]]) -> str:
     else:
         body = (
             '<p class="empty">No local stations are on air right now. '
-            "A channel appears here once it is running with an internal video or "
-            "audio feed.</p>"
+            "A channel appears here once it is running with an internal video, "
+            "audio or MP3 feed.</p>"
         )
     return _PAGE.replace("{{body}}", body).replace("{{count}}", str(len(stations)))
 

@@ -185,6 +185,10 @@ else
 		docker kill -s HUP ambient-icecast >/dev/null 2>&1 \
 			&& ok "icecast reloaded (SIGHUP, no restart)" \
 			|| warn "could not SIGHUP ambient-icecast — reload it before starting the channel"
+		# Reads mounts.list only at start; it serves this channel's live fallback.
+		docker restart ambient-silence >/dev/null 2>&1 \
+			&& ok "ambient-silence restarted for ${CHANNEL}-silence" \
+			|| warn "could not restart ambient-silence — the channel falls back to a file until it is"
 	else
 		log "icecast not running; it will pick this up at start"
 	fi

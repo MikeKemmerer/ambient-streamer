@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ambient import liqctl
 from ambient.config import (
     ConfigError,
     Workspace,
@@ -28,6 +29,7 @@ from tests.conftest import AUTH, RUNNING_STATE
 from tests.test_config import make_repo
 
 import pytest
+import yaml
 
 
 def _set_env(directory: Path, **values: str) -> None:
@@ -156,6 +158,19 @@ def test_a_youtube_channel_still_warns_about_a_missing_stream_key(tmp_path: Path
     assert [w for w in channel.warnings if "STREAM_KEY" in w]
 
 
+def test_mp3_alone_needs_no_composer_and_no_stream_key(tmp_path: Path) -> None:
+    assert parse_delivery("mp3") == [DeliveryTarget.MP3]
+    channel, _ = resolve(make_repo(tmp_path), CHANNEL_DELIVERY="mp3", YOUTUBE_STREAM_KEY="")
+    assert channel.needs_composer is False
+    assert channel.publish_youtube is False
+    assert not [w for w in channel.warnings if "STREAM_KEY" in w]
+
+
+def test_mp3_beside_another_target_keeps_the_composer(tmp_path: Path) -> None:
+    channel, _ = resolve(make_repo(tmp_path), CHANNEL_DELIVERY="mp3,audio")
+    assert channel.needs_composer is True
+
+
 # --------------------------------------------------------------------------
 # What the composer is told
 # --------------------------------------------------------------------------
@@ -190,6 +205,21 @@ def test_an_internal_channel_renders_with_the_program_leg_off(tmp_path: Path) ->
     assert 'PUBLISH_VIDEO: "on"' in rendered
     assert 'PUBLISH_AUDIO: "on"' in rendered
     assert f'LOCAL_HEIGHT: "{channel.height}"' in rendered
+
+
+@pytest.mark.parametrize(
+    ("delivery", "services"),
+    [
+        ("mp3", ["lofi-liquidsoap"]),
+        ("mp3,audio", ["lofi-liquidsoap", "lofi-visualizer", "lofi-composer"]),
+    ],
+)
+def test_an_mp3_only_channel_renders_liquidsoap_alone(
+    tmp_path: Path, delivery: str, services: list[str]
+) -> None:
+    channel, workspace = resolve(make_repo(tmp_path), CHANNEL_DELIVERY=delivery)
+    rendered = yaml.safe_load(render_compose(workspace, channel))
+    assert list(rendered["services"]) == services
 
 
 # --------------------------------------------------------------------------
@@ -259,7 +289,7 @@ def test_only_published_feeds_are_advertised(api, monkeypatch) -> None:
 
     feeds = client.get("/api/channels/lofi", headers=AUTH).json()["feeds"]
 
-    assert [f["rendition"] for f in feeds] == ["preview"]
+    assert [f["rendition"] for f in feeds] == ["preview", "mp3"]
 
 
 def test_each_internal_feed_gets_the_preview_shaped_url(api, monkeypatch) -> None:
@@ -271,11 +301,12 @@ def test_each_internal_feed_gets_the_preview_shaped_url(api, monkeypatch) -> Non
 
     feeds = client.get("/api/channels/lofi", headers=AUTH).json()["feeds"]
 
-    assert [f["rendition"] for f in feeds] == ["preview", "video", "audio"]
+    assert [f["rendition"] for f in feeds] == ["preview", "video", "audio", "mp3"]
     assert [f["url"] for f in feeds] == [
         "http://testserver:8888/lofi/preview/index.m3u8",
         "http://testserver:8888/lofi/video/index.m3u8",
         "http://testserver:8888/lofi/audio/index.m3u8",
+        "http://testserver:8888/listen/lofi.mp3",
     ]
 
 
@@ -286,5 +317,51 @@ def test_no_url_is_offered_when_the_relay_port_is_not_published(api, monkeypatch
 
     feeds = client.get("/api/channels/lofi", headers=AUTH).json()["feeds"]
 
-    assert [f["rendition"] for f in feeds] == ["preview", "video"]
+    assert [f["rendition"] for f in feeds] == ["preview", "video", "mp3"]
     assert all(f["url"] is None for f in feeds)
+
+
+def test_an_mp3_only_channel_is_running_while_its_liquidsoap_is(
+    api, docker, monkeypatch
+) -> None:
+    client, state = api
+    monkeypatch.setattr(state.workspace.env, "hls_publish", 8888)
+    monkeypatch.setattr(
+        liqctl, "now_playing",
+        lambda host, channel: {"current_track": "channels/lofi/music/a.mp3"},
+    )
+    _set_env(state.workspace.root / "channels" / "lofi", CHANNEL_DELIVERY="mp3")
+    docker.states["lofi-liquidsoap"] = RUNNING_STATE
+
+    body = client.get("/api/channels/lofi", headers=AUTH).json()
+
+    assert (body["state"], body["health"], body["composer"]) == ("running", "healthy", False)
+    assert body["current_track"] == "channels/lofi/music/a.mp3"
+    assert body["feeds"] == [
+        {
+            "rendition": "mp3",
+            "label": "MP3 stream",
+            "detail": "mp3 256 kbps 44.1 kHz",
+            "url": "http://testserver:8888/listen/lofi.mp3",
+        }
+    ]
+
+
+def test_visual_endpoints_refuse_an_mp3_only_channel(api) -> None:
+    client, state = api
+    _set_env(state.workspace.root / "channels" / "lofi", CHANNEL_DELIVERY="mp3")
+    response = client.put(
+        "/api/channels/lofi/visualization/opacity", json={"opacity": 0.5}, headers=AUTH
+    )
+    assert response.status_code == 409
+    assert response.json()["error"] == "no_compositor"
+
+
+def test_delivery_is_refused_while_an_mp3_only_channel_is_on_air(api, docker) -> None:
+    client, state = api
+    _set_env(state.workspace.root / "channels" / "lofi", CHANNEL_DELIVERY="mp3")
+    docker.states["lofi-liquidsoap"] = RUNNING_STATE
+    response = client.put(
+        "/api/channels/lofi/delivery", json={"targets": ["video"]}, headers=AUTH
+    )
+    assert response.status_code == 409

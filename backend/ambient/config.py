@@ -71,6 +71,28 @@ def resolve_delivery(env: ChannelEnv) -> list[DeliveryTarget]:
     return [DeliveryTarget.YOUTUBE]
 
 
+# Every target but `mp3` is published by the composer; `mp3` is Liquidsoap's own mount.
+COMPOSER_TARGETS = frozenset({DeliveryTarget.YOUTUBE, DeliveryTarget.VIDEO, DeliveryTarget.AUDIO})
+# Measured: Liquidsoap alone, which is all an MP3-only channel runs.
+LIQUIDSOAP_CORES = 0.1
+
+
+def needs_composer(targets: Iterable[DeliveryTarget]) -> bool:
+    return any(t in COMPOSER_TARGETS for t in targets)
+
+
+def composer_required(env_values: dict[str, str]) -> bool:
+    """From raw `.env` values, cheaply: polled for every channel on every cycle.
+
+    Unreadable means True, so a broken file never hides a composer fault.
+    """
+    try:
+        targets = parse_delivery(env_values.get("CHANNEL_DELIVERY", ""))
+    except ConfigError:
+        return True
+    return not targets or needs_composer(targets)
+
+
 def parse_env_file(path: Path) -> dict[str, str]:
     """Minimal ``KEY=value`` reader — whole-line comments, optional quotes."""
     values: dict[str, str] = {}
@@ -295,6 +317,11 @@ class ResolvedChannel:
         return DeliveryTarget.AUDIO in self.delivery
 
     @property
+    def needs_composer(self) -> bool:
+        """False for MP3-only: no compositor, no visualizer, no relay paths."""
+        return needs_composer(self.delivery)
+
+    @property
     def local_only(self) -> bool:
         """Nothing leaves the network: the program path is never published."""
         return not self.publish_youtube
@@ -398,7 +425,7 @@ def load_channel(
                 f"channel {name!r}: audio.tracks resolves to no files; a channel with "
                 "no audio cannot stream"
             )
-        if not images.files:
+        if not images.files and needs_composer(delivery):
             warnings.append(
                 f"channel {name!r}: images.slides resolves to no files; the slideshow "
                 "has nothing to show"
@@ -417,9 +444,20 @@ def load_channel(
         fps,
         enabled=config.visualization.enabled,
     )
-    if check.errors:
-        raise ConfigError(f"channel {name!r}: " + "; ".join(check.errors))
-    warnings.extend(f"channel {name!r}: {w}" for w in check.warnings)
+    if needs_composer(delivery):
+        if check.errors:
+            raise ConfigError(f"channel {name!r}: " + "; ".join(check.errors))
+        warnings.extend(f"channel {name!r}: {w}" for w in check.warnings)
+        projected_cores = check.projected_cores
+        cores_breakdown = {
+            "pipeline": round(check.pipeline_cores, 3),
+            "preview": round(check.preview_cores, 3),
+            "visualizer": round(check.branch_cores, 3),
+        }
+    else:
+        # Nothing renders video, so the visualization settings are inert.
+        projected_cores = LIQUIDSOAP_CORES
+        cores_breakdown = {"pipeline": 0.0, "preview": 0.0, "visualizer": 0.0}
 
     if config.preset:
         preset_path = workspace.presets_dir / f"{config.preset}.yaml"
@@ -466,12 +504,8 @@ def load_channel(
         local_width=local_width,
         local_height=local_height,
         local_fps=local_fps,
-        projected_cores=check.projected_cores,
-        cores_breakdown={
-            "pipeline": round(check.pipeline_cores, 3),
-            "preview": round(check.preview_cores, 3),
-            "visualizer": round(check.branch_cores, 3),
-        },
+        projected_cores=projected_cores,
+        cores_breakdown=cores_breakdown,
         warnings=warnings,
     )
 

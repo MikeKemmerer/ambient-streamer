@@ -114,6 +114,10 @@
               <label class="inline"><input type="checkbox" id="preview-audio"> audio</label>
               <span class="muted small" id="preview-engine"></span>
             </div>
+            <p class="small muted" id="preview-audio-only" hidden>
+              Audio only &#8212; no preview. This channel delivers MP3 alone, so it runs no
+              compositor; listen with the MP3 stream below.
+            </p>
             <div class="feeds" id="feed-list" hidden>
               <span class="small muted">Open in VLC</span>
               <ul class="feed-rows" id="feed-rows"></ul>
@@ -171,7 +175,15 @@
                 <input type="checkbox" id="target-audio" value="audio">
                 <span class="target-body">
                   <span class="target-name">Internal HLS &#8212; audio only</span>
-                  <span class="target-note">No video encode at all. The cheapest feed.</span>
+                  <span class="target-note">No video encode at all. The cheapest HLS feed.</span>
+                </span>
+              </label>
+              <label class="target">
+                <input type="checkbox" id="target-mp3" value="mp3">
+                <span class="target-body">
+                  <span class="target-name">MP3 stream</span>
+                  <span class="target-note">Liquidsoap&#8217;s own MP3 mount. On its own, the channel
+                    runs no compositor: no preview, slides or visuals, about a tenth of the CPU.</span>
                 </span>
               </label>
             </div>

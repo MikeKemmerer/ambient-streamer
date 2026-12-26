@@ -91,30 +91,57 @@ Requirements:
 
 ## Icecast side
 
-Each channel needs two mounts:
+Each channel's mount falls back to its **own live** silence mount, which falls
+back to a file only as a last resort:
 
 | Mount | Source | Purpose |
 |---|---|---|
 | `CHANNEL_MOUNT` e.g. `/lofi` | Liquidsoap | the live audio |
-| `CHANNEL_FALLBACK_MOUNT` e.g. `/lofi-fallback` | a file on disk | covers Liquidsoap restarts |
+| `/lofi-silence` | `ambient-silence` (Liquidsoap, `blank()`, one output per listed mount) | covers Liquidsoap restarts, paced in real time |
+| `/fallback/default.mp3` | a file on disk | used only while `ambient-silence` is down |
 
-The fallback mount must be configured with `fallback-override` so listeners
-move back automatically when the real source returns. **Measured** behavior
-across a kill and restart:
+**Never share a fallback mount between channels.** A source that logs in with
+`fallback-override` takes *every* listener on its fallback mount, so with a
+shared fallback the first channel back would take other channels' compositors
+too, and they would broadcast its audio. **Measured** with two channels down at
+once and A returning first: Icecast moved exactly one listener to `/a`, and B's
+stayed on `/b-silence` until B returned. The silence mounts themselves do not
+override, because the file behind them is shared.
+
+The fallback must be **live**, not a file. Icecast 2.4.4 sends a fallback file
+at **~2.5x realtime** (measured; `ice-bitrate`/`icy-br` headers from the source
+made no difference), so after a Liquidsoap restart the compositor's audio runs
+ahead of its realtime-paced video and the output stalls until the watchdog
+restarts it: **measured 13 s ahead after a 9 s outage**. With the live silence
+mount the reader held **1.0x across a 10–13 s outage**. `-readrate 1` on the
+compositor input also held 1.0x, but leaves a permanent startup lag that keeps
+FFmpeg's cumulative `speed` under the watchdog's 0.97 floor, so it is not used.
+
+Every fallback is configured with `fallback-override` so listeners move back
+automatically when the real source returns. **Measured** behavior across a kill
+and restart:
 
 ```
 source_move_clients passing 1 listeners to "/live"           (source connects)
 source_shutdown  Source ... at "/live" exiting               (kill)
-source_move_clients passing 1 listeners to "/fallback.mp3"
+source_move_clients passing 1 listeners to "/live-silence"
 Source logging in at mountpoint "/live"                      (restart)
 source_move_clients passing 1 listeners to "/live"
 ```
 
-FFmpeg logged **no reconnect lines at all** across that sequence.
+FFmpeg logged **no reconnect lines at all** across that sequence, only an MP3
+`Header missing` resync at each splice.
 
-The fallback file must be encoded identically to the live stream — MP3 256 kbps
+Every fallback must be encoded identically to the live stream — MP3 256 kbps
 44.1 kHz stereo — or the splice is a format change mid-demux, which is the Ogg
 failure by another route.
+
+Mounts are rendered from `channels/mounts.list` by `docker/icecast-entrypoint.sh`.
+A SIGHUP re-runs the script **from disk** and reloads Icecast in place, so a
+changed entrypoint takes effect without a restart. (Before 0.2.11 the reload ran
+the copy loaded at container start; moving an older install onto the live
+fallback needs one Icecast restart, which measured a ~4 s audio gap that a
+reader with `-reconnect` survived.)
 
 ## Compositor side
 

@@ -48,11 +48,16 @@ class FakeRuntime:
     composer: ContainerInfo = COMPOSER
     liquidsoap: ContainerInfo = LIQUIDSOAP
     progress: str = ""
+    composer_required: bool = True
     restarts: list[str] = field(default_factory=list)
     starts: list[str] = field(default_factory=list)
 
     async def containers(self, name: str) -> ChannelContainers:
-        return ChannelContainers(composer=self.composer, liquidsoap=self.liquidsoap)
+        return ChannelContainers(
+            composer=self.composer,
+            liquidsoap=self.liquidsoap,
+            composer_required=self.composer_required,
+        )
 
     async def read_run_file(self, name: str, filename: str, *, tail_bytes: int = 8192) -> str:
         return self.progress
@@ -210,6 +215,39 @@ def test_a_stopped_channel_is_never_restarted(repo: Path) -> None:
     watchdog = make_watchdog(repo, runtime)
     asyncio.run(watchdog.poll_once(["lofi"], now=500.0))
     assert runtime.restarts == [] and runtime.starts == []
+
+
+def test_an_mp3_only_channel_without_a_composer_is_running(repo: Path) -> None:
+    """No composer and no progress file is the design, not a stall."""
+    runtime = FakeRuntime(composer=ABSENT, composer_required=False)
+    watchdog = make_watchdog(repo, runtime)
+
+    async def scenario() -> dict:
+        for now in (0.0, 60.0, 120.0):
+            verdicts = await watchdog.poll_once(["lofi"], now=now)
+        return verdicts
+
+    verdict = asyncio.run(scenario())["lofi"]
+    assert (verdict.state, verdict.health, verdict.fault) == (
+        ChannelState.RUNNING, Health.HEALTHY, None
+    )
+    assert runtime.restarts == [] and runtime.starts == []
+
+
+def test_an_mp3_only_channel_whose_liquidsoap_died_is_started(repo: Path) -> None:
+    runtime = FakeRuntime(
+        composer=ABSENT,
+        liquidsoap=ContainerInfo(
+            name="lofi-liquidsoap", exists=True, running=False, status="exited", exit_code=1
+        ),
+        composer_required=False,
+    )
+    watchdog = make_watchdog(repo, runtime)
+
+    verdicts = asyncio.run(watchdog.poll_once(["lofi"], now=100.0))
+
+    assert verdicts["lofi"].fault == "liquidsoap_exit"
+    assert runtime.starts == ["lofi"] and runtime.restarts == []
 
 
 # --------------------------------------------------------------------------

@@ -44,6 +44,17 @@ def parse_now_json(text: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def refuse_composerless(channel: ResolvedChannel) -> None:
+    """Visual endpoints act on the compositor; an MP3-only channel has none."""
+    if not channel.needs_composer:
+        raise ApiError(
+            409,
+            "no_compositor",
+            f"{channel.name} delivers MP3 only, so it has no compositor; "
+            "add youtube, video or audio delivery to use visuals",
+        )
+
+
 def get_state(request: Request) -> AppState:
     state = getattr(request.app.state, "ambient", None)
     if state is None:  # pragma: no cover - only before lifespan runs

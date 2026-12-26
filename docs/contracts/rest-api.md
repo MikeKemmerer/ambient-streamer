@@ -72,6 +72,11 @@ is unset while bound to anything other than loopback.
 whose configured encoder fails its probe starts on the fallback rather than
 failing. The operator has to be able to see that happened.
 
+`composer` is `false` for an MP3-only channel (see Delivery targets). Its
+`state` and `uptime_seconds` then come from the Liquidsoap container, now
+playing comes from Liquidsoap's `ambient.current` / `ambient.next`, `rtmp` is
+`local-only`, `hls` is `none`, and the video metrics are `0`.
+
 ## Media
 
 | Method | Path | Purpose |
@@ -311,10 +316,10 @@ reads `0` on a stopped channel.
 
 ## Delivery targets
 
-A channel delivers to one or more of three targets, set as a whole:
+A channel delivers to one or more of four targets, set as a whole:
 
 ```json
-{"targets": ["youtube", "video", "audio"]}
+{"targets": ["youtube", "video", "audio", "mp3"]}
 ```
 
 | Target | Relay path | What it is |
@@ -322,6 +327,7 @@ A channel delivers to one or more of three targets, set as a whole:
 | `youtube` | `<ch>` | the public broadcast; the only path with a publisher hook |
 | `video` | `<ch>/video` | internal HLS, full size, LAN only |
 | `audio` | `<ch>/audio` | internal HLS, audio only — no video encode at all |
+| `mp3` | — (Icecast mount) | Liquidsoap's MP3 mount, proxied at `/listen/<mount>.mp3` |
 
 At least one is required; an empty list is `400`. The list is stored
 deduplicated and in that order, so the rendered `.env` does not churn because a
@@ -346,6 +352,22 @@ makes it the cheapest feed.
 |---|---|---|
 | with `youtube` | `connected` / `disconnected` | required |
 | without | `local-only` | not needed; one present is inert |
+
+**`mp3` alone runs no compositor.** The MP3 mount exists whenever Liquidsoap is
+on air, so `mp3` beside any other target changes nothing. On its own, the
+channel's compose project renders only `<ch>-liquidsoap` — no composer, no
+visualizer, no encode, about 0.1 core instead of ~1. Consequences:
+
+- there is no preview and no HLS feed; `feeds` lists only `mp3`;
+- `restart` recreates Liquidsoap (`mode: "recreate"`), which the Icecast
+  fallback mount absorbs, instead of the make-before-break composer swap;
+- the watchdog judges it on the Liquidsoap container alone and starts it again
+  if it exits;
+- endpoints that drive the compositor — visualization, color, hot-set, preset —
+  answer `409 no_compositor`. Playlist, soundboard, images and settings still
+  save; images and look settings apply once a compositor target is added;
+- switching to `mp3` only and starting removes the old composer and visualizer
+  (`up --remove-orphans`).
 
 `local_height` and `local_fps` size the `video` feed; the width follows at 16:9,
 rounded to an even number because yuv420p cannot encode an odd dimension. Both
@@ -377,8 +399,10 @@ call rather than a convenience:
  "url": "http://<host>:<AMBIENT_HLS_PUBLISH>/<channel>/video/index.m3u8"}
 ```
 
-All three share the preview's shape,
-`http://<host>:<port>/<channel>/<preview|video|audio>/index.m3u8`. `url` is
+The HLS feeds share the preview's shape,
+`http://<host>:<port>/<channel>/<preview|video|audio>/index.m3u8`. Every channel
+also lists an `mp3` feed, `http://<host>:<port>/listen/<mount>.mp3`, served by
+the directory front door from the channel's Icecast mount. `url` is
 `null` when `AMBIENT_HLS_PUBLISH` is unset: an external player has no route to
 the compose network, and offering an address that cannot resolve is worse than
 offering none.
@@ -403,7 +427,9 @@ constraints are deliberate:
 
 - **`active` comes from the relay**, not from configuration. A station that is
   configured but not publishing is not listed; a directory that lists a station
-  you cannot tune to is worse than an empty one.
+  you cannot tune to is worse than an empty one. An MP3-only channel has no
+  relay path, so it is listed — with only its `mp3` feed — while the watchdog's
+  latest verdict says it is running.
 - **The program path is never listed.** It is the YouTube feed and the one path
   the publisher hook reads.
 - **`preview` is never listed.** It is the operator's 360p feed — this is a
