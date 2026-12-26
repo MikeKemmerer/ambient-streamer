@@ -151,6 +151,20 @@ def test_startup_is_not_called_a_stall() -> None:
     assert health.observe(20.0, sample).fault is None
 
 
+def test_one_unreadable_progress_read_does_not_swap_the_composer() -> None:
+    # Measured: a backend redeploy's SIGTERM killed the progress probe, and the
+    # single empty read handed a healthy YouTube channel to a new ingest session.
+    health = ChannelHealth("lofi", stall_seconds=15.0)
+    for step in range(12):
+        health.observe(step * 5.0, parse_progress(progress_block(step * 5_000_000, 1.0)))
+
+    assert health.observe(60.0, None).fault is None
+    assert health.observe(65.0, parse_progress(progress_block(65_000_000, 1.0))).fault is None
+    assert health.observe(70.0, None).fault is None
+    assert health.observe(80.0, None).fault is None
+    assert health.observe(85.0, None).fault == "no_progress"
+
+
 # --------------------------------------------------------------------------
 # Failure mode 2: a dead producer makes FFmpeg exit rc=0
 # --------------------------------------------------------------------------

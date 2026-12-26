@@ -95,7 +95,8 @@ services:
       - ./liquidsoap:/opt/ambient:ro
       - ${AMBIENT_DATA_DIR:-./channels}:/etc/ambient/channels:ro
     tmpfs:
-      - /run/ambient:mode=0755,size=1m
+      # HOME lives here; Liquidsoap's stdlib cache needs more than 1m.
+      - /run/ambient:mode=0755,size=16m
     logging:
       driver: json-file
       options:

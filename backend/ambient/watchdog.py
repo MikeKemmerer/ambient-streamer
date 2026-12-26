@@ -126,6 +126,7 @@ class ChannelHealth:
     last_advance_at: float | None = None
     slow_since: float | None = None
     running_since: float | None = None
+    missing_since: float | None = None
 
     def reset(self) -> None:
         self.observed_at = None
@@ -133,6 +134,7 @@ class ChannelHealth:
         self.last_advance_at = None
         self.slow_since = None
         self.running_since = None
+        self.missing_since = None
 
     def observe_stopped(self) -> Verdict:
         self.reset()
@@ -169,12 +171,20 @@ class ChannelHealth:
         if sample is None:
             if starting:
                 return Verdict(ChannelState.STARTING, Health.HEALTHY, detail="no progress yet")
+            # One failed read is not a fault: a probe killed by the backend's own
+            # SIGTERM reads empty, and acting on it swapped a healthy composer.
+            if self.missing_since is None:
+                self.missing_since = now
+            missing_for = now - self.missing_since
+            if missing_for < self.stall_seconds:
+                return Verdict(ChannelState.RUNNING, Health.HEALTHY, detail="progress unreadable")
             return Verdict(
                 ChannelState.DEGRADED,
                 Health.STALLED,
                 fault="no_progress",
-                detail="composer is running but wrote no progress block",
+                detail=f"composer is running but no progress block was readable for {missing_for:.1f}s",
             )
+        self.missing_since = None
 
         advanced = self.last_out_time_us is None or sample.out_time_us > self.last_out_time_us
         if advanced:
