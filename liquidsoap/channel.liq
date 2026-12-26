@@ -72,8 +72,12 @@ programme = fallback(id="programme", track_sensitive=false, [requests, pl])
 # mksafe must be OUTERMOST: a fallible source reaching output.icecast drops the
 # mount, which is the one failure Icecast cannot paper over.
 faded = if crossfade_s > 0. then crossfade(id="xfade", duration=crossfade_s, programme) else programme end
+# Levels the music the MP3 listeners hear; the compositor's loudnorm only reaches HLS/YouTube.
+# Slow and bounded so ambient dynamics survive; limit() below catches what `down` misses.
+leveled = normalize(id="level", lufs=true, target=-14., window=3., up=10., down=2.,
+                    gain_min=-9., gain_max=9., threshold=-40., track_sensitive=false, faded)
 effects = request.queue(id="soundboard")
-radio = mksafe(limit(smooth_add(duration=0.15, p=0.35, normal=faded, special=effects)))
+radio = mksafe(limit(smooth_add(duration=0.15, p=0.35, normal=leveled, special=effects)))
 
 current = ref("")
 started = ref(time())

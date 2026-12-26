@@ -15,6 +15,7 @@ the publisher hook reads.
 from __future__ import annotations
 
 import html
+import re
 from typing import Any
 
 from fastapi import Depends, Request
@@ -35,6 +36,8 @@ _KIND = {
     "video": "video",
     "audio": "audio only",
 }
+# Must match the `/listen/` location in docker/directory-nginx.conf.template.
+MP3_MOUNT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 
 async def _stations(state: AppState, request: Request) -> list[dict[str, Any]]:
@@ -60,6 +63,12 @@ async def _stations(state: AppState, request: Request) -> list[dict[str, Any]]:
         ]
         if not feeds:
             continue
+        # The channel's raw Icecast mount, for players that cannot do HLS or that
+        # only keep plain audio playing in the background (Xbox music apps). The
+        # front door proxies only dot-free mounts, so Icecast's status pages stay out.
+        mount = channel.env.mount.lstrip("/")
+        if MP3_MOUNT.fullmatch(mount):
+            feeds.append({"kind": "mp3", "url": f"{base}/listen/{mount}.mp3"})
 
         stations.append(
             {"name": name, "genre": channel.config.genre or "", "feeds": feeds}

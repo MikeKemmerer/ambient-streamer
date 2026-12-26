@@ -245,10 +245,10 @@ appears in `ps`, in `docker inspect`, or in a log line. No composer container is
 
 Icecast needs a `<mount>` block per channel and its own fallback file.
 
-**Registering the mount is manual and no tooling does it** — neither `install.sh` nor
-`POST /api/channels` writes `channels/mounts.list`. The fallback MP3, on the other hand, is
-encoded for you by a plain re-run of the installer, which walks every channel directory that
-has a `.env`.
+Starting a channel through the backend (`POST /api/channels/{name}/start`, the UI, or the
+watchdog) appends it to `channels/mounts.list` if it is missing and SIGHUPs Icecast. Do it by
+hand only when starting outside the backend. The fallback MP3 is encoded for you by a plain
+re-run of the installer, which walks every channel directory that has a `.env`.
 
 ```bash
 echo lofi >> channels/mounts.list
@@ -268,8 +268,8 @@ docker logs --tail 5 ambient-icecast
 Look for `rendered /run/icecast/icecast.xml with N channel mounts`.
 
 Missing the per-channel fallback is survivable: the entrypoint falls back to `default.mp3` and
-logs a warning. Missing the `mounts.list` line is not — Liquidsoap will be refused by Icecast
-and the compositor will find nothing to read.
+logs a warning. Missing the `mounts.list` line is not — the mount has no fallback, so a
+Liquidsoap restart stalls the compositor until the watchdog restarts it.
 
 ## 8. Compile and start
 

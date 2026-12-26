@@ -37,7 +37,12 @@ SSDP_PORT = 1900
 MAX_AGE = 1800
 DEVICE_TYPE = "urn:schemas-upnp-org:device:MediaServer:1"
 SOAP_NS = "http://schemas.xmlsoap.org/soap/envelope/"
-HLS = "http-get:*:application/vnd.apple.mpegurl:*"
+# VLC keeps an item only when its MIME type starts with audio/ or video/ to
+# match its upnp:class (services_discovery/upnp.cpp); it sniffs the real format.
+HLS_AUDIO = "http-get:*:audio/x-mpegurl:*"
+HLS_VIDEO = "http-get:*:video/x-mpegurl:*"
+MP3 = "http-get:*:audio/mpeg:*"
+SOURCE_PROTOCOLS = f"{HLS_AUDIO},{HLS_VIDEO},{MP3}"
 SERVER = "Linux UPnP/1.0 ambient-streamer/1.0"
 MAX_BODY = 16384
 MAX_HEAD = 8192
@@ -80,6 +85,16 @@ class Item:
     audio_only: bool
     url: str
     genre: str = ""
+    protocol: str = HLS_VIDEO
+
+
+# directory feed kind -> (id suffix, title suffix, audio only, protocolInfo)
+_FEEDS = {
+    "video": ("video", "", False, HLS_VIDEO),
+    "audio only": ("audio", " (audio)", True, HLS_AUDIO),
+    # Plain MP3 is what background music players (e.g. on Xbox) can keep playing.
+    "mp3": ("mp3", " (MP3)", True, MP3),
+}
 
 
 def items_from_directory(payload: dict[str, Any]) -> list[Item]:
@@ -92,16 +107,18 @@ def items_from_directory(payload: dict[str, Any]) -> list[Item]:
         genre = str(station.get("genre") or "")
         for feed in station.get("feeds") or []:
             url = str(feed.get("url") or "")
-            if not url.startswith(("http://", "https://")):
+            spec = _FEEDS.get(str(feed.get("kind") or ""))
+            if spec is None or not url.startswith(("http://", "https://")):
                 continue
-            audio = feed.get("kind") == "audio only"
+            suffix, label, audio, protocol = spec
             items.append(
                 Item(
-                    id=f"{name}.{'audio' if audio else 'video'}",
-                    title=f"{name} (audio)" if audio else name,
+                    id=f"{name}.{suffix}",
+                    title=f"{name}{label}",
                     audio_only=audio,
                     url=url,
                     genre=genre,
+                    protocol=protocol,
                 )
             )
     return items
@@ -129,7 +146,7 @@ def _item(item: Item) -> str:
     return (
         f'<item id="{escape(item.id)}" parentID="0" restricted="1">'
         f"<dc:title>{escape(item.title)}</dc:title><upnp:class>{kind}</upnp:class>{genre}"
-        f'<res protocolInfo="{HLS}">{escape(item.url)}</res></item>'
+        f'<res protocolInfo="{item.protocol}">{escape(item.url)}</res></item>'
     )
 
 
@@ -264,7 +281,7 @@ class MediaServer:
         if action == "GetSortCapabilities":
             return {"SortCaps": ""}
         if action == "GetProtocolInfo":
-            return {"Source": HLS, "Sink": ""}
+            return {"Source": SOURCE_PROTOCOLS, "Sink": ""}
         if action == "GetCurrentConnectionIDs":
             return {"ConnectionIDs": "0"}
         if action == "GetCurrentConnectionInfo":
@@ -273,7 +290,7 @@ class MediaServer:
             return {
                 "RcsID": -1,
                 "AVTransportID": -1,
-                "ProtocolInfo": HLS,
+                "ProtocolInfo": HLS_AUDIO,
                 "PeerConnectionManager": "",
                 "PeerConnectionID": -1,
                 "Direction": "Output",
@@ -301,6 +318,8 @@ class MediaServer:
         soap_action = headers.get("soapaction", "").strip('"')
         if soap_action != f"{service_type(name)}#{action}":
             return 500, _fault(401)
+        if action == "Browse":
+            LOG.info("Browse %s", " ".join(f"{k}={v!r}" for k, v in args.items()))
         result = self.run(name, action, args)
         if isinstance(result, int):
             return 500, _fault(result)
@@ -454,7 +473,8 @@ def lan_address() -> str:
 async def serve_http(server: MediaServer, address: str, port: int) -> asyncio.base_events.Server:
     async def client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
-            status, payload, head = await asyncio.wait_for(_one_request(server, reader), 10)
+            peer = (writer.get_extra_info("peername") or ("-",))[0]
+            status, payload, head = await asyncio.wait_for(_one_request(server, reader, peer), 10)
             reason = {200: "OK", 400: "Bad Request", 404: "Not Found", 413: "Payload Too Large"}
             writer.write(
                 (
@@ -475,7 +495,7 @@ async def serve_http(server: MediaServer, address: str, port: int) -> asyncio.ba
 
 
 async def _one_request(
-    server: MediaServer, reader: asyncio.StreamReader
+    server: MediaServer, reader: asyncio.StreamReader, peer: str = "-"
 ) -> tuple[int, bytes, bool]:
     try:
         raw = await reader.readuntil(b"\r\n\r\n")
@@ -486,6 +506,9 @@ async def _one_request(
     if len(parts) != 3:
         return 400, b"", False
     method, path, _ = parts
+    # Some UPnP stacks send the absolute URI as the request target.
+    if "://" in path:
+        path = "/" + path.split("://", 1)[1].partition("/")[2]
     headers = {}
     for line in lines:
         key, sep, value = line.partition(":")
@@ -499,6 +522,10 @@ async def _one_request(
         return 413, b"", False
     body = await reader.readexactly(length) if length else b""
     status, payload = server.handle(method, path, headers, body)
+    LOG.info(
+        "%s %s %s soapaction=%s -> %s (%d bytes)",
+        peer, method, path, headers.get("soapaction", "-"), status, len(payload),
+    )
     return status, payload, method == "HEAD"
 
 
