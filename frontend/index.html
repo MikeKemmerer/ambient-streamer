@@ -709,25 +709,6 @@
       <label>genre
         <input type="text" id="create-genre" placeholder="lo-fi hip hop" autocomplete="off">
       </label>
-      <label>resolution
-        <select id="create-resolution">
-          <option>480p</option><option selected>720p</option><option>1080p</option>
-          <option>1440p</option><option>2160p</option>
-        </select>
-      </label>
-      <label>fps
-        <input type="number" id="create-fps" value="30" min="1" max="60">
-      </label>
-      <label>encoder
-        <select id="create-encoder">
-          <option value="libx264">libx264</option>
-          <option value="h264_nvenc">h264_nvenc</option>
-          <option value="h264_qsv">h264_qsv</option>
-        </select>
-      </label>
-      <label>active visualization
-        <select id="create-viz"></select>
-      </label>
     </div>
     <fieldset class="source-pick">
       <legend>audio source</legend>
@@ -753,9 +734,8 @@
       </div>
     </fieldset>
     <p class="small muted">
-      The YouTube stream key is not set here. Put it in
-      <span class="num">channels/&lt;name&gt;/.env</span> as
-      <span class="num">YOUTUBE_STREAM_KEY</span>; the relay reads it when the path becomes ready.
+      Everything else — delivery targets, stream key, resolution, encoder, frame rate and
+      visualization — is set on the channel once it exists. Until then it uses the global defaults.
     </p>
     <p class="inline-error" id="create-error" hidden></p>
     <div class="row dialog-actions">

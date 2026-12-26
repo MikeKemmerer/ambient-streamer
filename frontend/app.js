@@ -2972,11 +2972,6 @@ function confirmRestart({ title, body, cost, note, okText, chip = 'not a live ch
 }
 
 function openCreateDialog() {
-  const viz = $('create-viz');
-  clear(viz);
-  for (const plugin of state.plugins) {
-    viz.append(el('option', { value: plugin.name, text: plugin.display_name || plugin.name }));
-  }
   $('create-error').hidden = true;
   setRadio('create-source', 'local');
   syncCreateSource();
@@ -3015,16 +3010,12 @@ function syncCreateSource() {
 
 async function submitCreate() {
   const name = $('create-name').value.trim();
-  const active = $('create-viz').value;
   const error = $('create-error');
 
+  // Only identity and audio source; the rest is set on the channel afterwards.
   const body = {
     name,
     genre: $('create-genre').value.trim(),
-    resolution: $('create-resolution').value,
-    fps: Number($('create-fps').value),
-    encoder: $('create-encoder').value,
-    visualization: { enabled: true, active },
   };
   if (createSource() === 'plex') {
     const choice = plexChoice('create');
@@ -3042,8 +3033,8 @@ async function submitCreate() {
     const plex = result && result.plex;
     if (plex) state.plex.requested.add(name);
     toast('ok', 'channel created', plex
-      ? `${name} \u2014 following ${plex.title}; start it once the Plex sync finishes. Add YOUTUBE_STREAM_KEY to channels/${name}/.env`
-      : `${name} \u2014 add YOUTUBE_STREAM_KEY to channels/${name}/.env`);
+      ? `${name} \u2014 following ${plex.title}. Set its delivery and output, then start it once the Plex sync finishes.`
+      : `${name} \u2014 set its delivery, output and audio, then start it.`);
     await refreshChannels();
     selectChannel(name);
   } catch (err) {
