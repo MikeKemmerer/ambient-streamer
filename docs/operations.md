@@ -126,7 +126,7 @@ settle window** after a restart, during which no new verdict can trigger another
 | `fault` | State / health | Condition |
 |---------|----------------|-----------|
 | `composer_exit` | `failed` / `disconnected` | the composer container exists but is not running — **including exit 0** |
-| `no_progress` | `degraded` / `stalled` | running past the startup grace, but no `-progress` block written at all |
+| `no_progress` | `degraded` / `stalled` | running past the startup grace, but no `-progress` block readable for `stall_seconds` (one failed read is not a fault) |
 | `out_time_stalled` | `degraded` / `stalled` | `out_time` unchanged for `stall_seconds` of wallclock |
 | `speed_below_minimum` | `degraded` / `starving` | `speed` below `min_speed` for `stall_seconds` |
 | *(none)* | `stopped` / `disconnected` | no composer container — **deliberately stopped, not a fault** |
