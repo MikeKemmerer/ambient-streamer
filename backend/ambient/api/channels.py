@@ -7,6 +7,7 @@ blocks on the media pipeline.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import os
 import re
 from datetime import datetime, timezone
@@ -169,11 +170,13 @@ def _uptime(started_at: str | None) -> float:
         stamp = started_at.replace("Z", "+00:00")
         head, dot, tail = stamp.partition(".")
         if dot:
-            digits = "".join(ch for ch in tail if ch.isdigit())
+            digits = "".join(itertools.takewhile(str.isdigit, tail))
             stamp = f"{head}.{digits[:6]}{tail[len(digits):]}"
         started = datetime.fromisoformat(stamp)
     except ValueError:
         return 0.0
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
     return round(max(0.0, (datetime.now(timezone.utc) - started).total_seconds()), 1)
 
 

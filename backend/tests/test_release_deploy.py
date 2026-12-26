@@ -332,3 +332,18 @@ def test_mismatched_extracted_release_is_rejected_before_docker(deploy_repo) -> 
     assert result.returncode != 0
     assert "RELEASE.json commit does not match" in result.stderr
     assert not docker_log.exists()
+
+@pytest.mark.parametrize(("delivery", "allowed"), [("mp3", True), ('"MP3"', True), ("mp3,hls", False)])
+def test_mp3_only_channel_rolls_liquidsoap_without_a_composer(deploy_repo, delivery, allowed) -> None:
+    root, docker_log, channel_log = deploy_repo
+    (root / "channels" / "lofi").mkdir(parents=True)
+    (root / "channels" / "lofi" / ".env").write_text(f"CHANNEL_DELIVERY={delivery}\n", encoding="utf-8")
+    result = run_deploy(deploy_repo, "--liquidsoap", "lofi", composer_running=False)
+
+    if not allowed:
+        assert "expected one running composer for lofi, found 0" in result.stderr
+        return
+    assert result.returncode == 0, result.stderr
+    assert "MP3-only, no composer" in result.stdout + result.stderr
+    assert "{{.Id}} lofi-composer" not in docker_log.read_text(encoding="utf-8")
+    assert "start lofi --no-deps --force-recreate lofi-liquidsoap" in channel_log.read_text(encoding="utf-8")

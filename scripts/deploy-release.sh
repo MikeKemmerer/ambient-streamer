@@ -146,10 +146,25 @@ for channel in "${CHANNELS[@]}"; do
 	COMPOSER_IDS[$channel]=""
 done
 
+# Mirrors config.composer_required: only an all-mp3 CHANNEL_DELIVERY has no composer.
+mp3_only() {
+	local env_file="$REPO_ROOT/channels/$1/.env" raw token seen=0
+	[[ -r "$env_file" ]] || return 1
+	raw="$(sed -n 's/^[[:space:]]*CHANNEL_DELIVERY[[:space:]]*=[[:space:]]*//p' "$env_file" | tail -n 1 | tr -d "\r\"'")"
+	for token in ${raw//[,;]/ }; do
+		[[ "${token,,}" == mp3 ]] || return 1
+		seen=1
+	done
+	(( seen ))
+}
+
 for channel in "${CHANNELS[@]}"; do
 	liquidsoap="${channel}-liquidsoap"
 	[[ "$(docker inspect -f '{{.State.Running}}' "$liquidsoap" 2>/dev/null || true)" == true ]] \
 		|| die "$liquidsoap is not running — refusing to start a stopped channel"
+	if mp3_only "$channel"; then
+		continue
+	fi
 	mapfile -t running_composers < <(docker ps \
 		--filter "label=com.docker.compose.service=${channel}-composer" \
 		--filter status=running --format '{{.Names}}')
@@ -256,7 +271,7 @@ fi
 
 for channel in "${CHANNELS[@]}"; do
 	liquidsoap="${channel}-liquidsoap"
-	composer="${COMPOSER_NAMES[$channel]}"
+	composer="${COMPOSER_NAMES[$channel]:-}"
 	before_id="${COMPOSER_IDS[$channel]}"
 
 	log "rendering $channel compose file with the release image override"
@@ -272,6 +287,10 @@ for channel in "${CHANNELS[@]}"; do
 		|| die "$liquidsoap uses $actual_liquidsoap, expected $LIQUIDSOAP_IMAGE"
 	[[ "$(docker inspect -f '{{.State.Running}}' "$liquidsoap")" == true ]] \
 		|| die "$liquidsoap is not running after recreation"
+	if [[ -z "$composer" ]]; then
+		ok "$liquidsoap uses the release digest (MP3-only, no composer)"
+		continue
+	fi
 	after_id="$(docker inspect -f '{{.Id}}' "$composer")"
 	[[ "$before_id" == "$after_id" ]] \
 		|| die "$composer changed during Liquidsoap rollout"

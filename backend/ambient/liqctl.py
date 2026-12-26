@@ -55,7 +55,7 @@ def send(host: str, command: str, *, port: int = TELNET_PORT, timeout: float = 5
     return _exchange(host, validate_command(command), port=port, timeout=timeout)
 
 
-def _exchange(host: str, line: str, *, port: int, timeout: float) -> str:
+def _exchange(host: str, line: str, *, port: int, timeout: float, allow_empty: bool = False) -> str:
     try:
         with socket.create_connection((host, port), timeout=timeout) as sock:
             sock.settimeout(timeout)
@@ -79,7 +79,7 @@ def _exchange(host: str, line: str, *, port: int, timeout: float) -> str:
         )
         if stripped and stripped not in {"END", "Bye!"}
     ]
-    if not lines:
+    if not lines and not allow_empty:
         raise LiquidsoapError(f"{host}:{port} answered nothing to {line!r}")
     return "\n".join(lines)
 
@@ -102,14 +102,15 @@ def now_playing(host: str, channel: str, *, port: int = TELNET_PORT, timeout: fl
     """What an MP3-only channel is playing, asked of Liquidsoap directly.
 
     A composer channel gets this from its now.json; one without a composer has
-    no writer for that file.
+    no writer for that file. An empty answer is a real one: `ambient.next` is ""
+    on the last track of a round, and must not cost the current track.
     """
-    current = send(host, CURRENT, port=port, timeout=timeout).splitlines()[-1]
-    upcoming = send(host, NEXT, port=port, timeout=timeout).splitlines()[-1]
-    return {
-        "current_track": _repo_relative(current, channel),
-        "next_track": _repo_relative(upcoming, channel),
-    }
+
+    def ask(command: str) -> str | None:
+        reply = _exchange(host, command, port=port, timeout=timeout, allow_empty=True)
+        return _repo_relative(reply.splitlines()[-1], channel) if reply else None
+
+    return {"current_track": ask(CURRENT), "next_track": ask(NEXT)}
 
 
 def validate_uri(uri: str, allowed: Iterable[str]) -> str:

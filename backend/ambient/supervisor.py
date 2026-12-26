@@ -588,11 +588,16 @@ class Supervisor:
         )
 
     async def cpu_usage(self, containers: Sequence[str]) -> dict[str, float]:
-        """One `docker stats` for every container we care about, in cores."""
-        if not containers:
+        """One `docker stats` for every container we care about, in cores.
+
+        Asks for every running container and filters: naming one that does not
+        exist (an idle -next slot, a stopped channel) fails the whole command.
+        """
+        wanted = set(containers)
+        if not wanted:
             return {}
         result = await self.docker_argv(
-            ["stats", "--no-stream", "--format", "{{.Name}} {{.CPUPerc}}", *containers],
+            ["stats", "--no-stream", "--format", "{{.Name}} {{.CPUPerc}}"],
             timeout=30.0,
         )
         usage: dict[str, float] = {}
@@ -600,7 +605,7 @@ class Supervisor:
             return usage
         for line in result.stdout.splitlines():
             parts = line.split()
-            if len(parts) != 2:
+            if len(parts) != 2 or parts[0] not in wanted:
                 continue
             try:
                 usage[parts[0]] = round(float(parts[1].rstrip("%")) / 100.0, 3)

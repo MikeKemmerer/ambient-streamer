@@ -398,10 +398,18 @@ def test_cpu_usage_parses_docker_stats(repo: Path) -> None:
             from ambient.supervisor import CommandResult
 
             self.calls.append(list(argv))
-            return CommandResult(tuple(argv), 0, "lofi-composer 148.60%\nlofi-liquidsoap 9.10%\n", "")
+            return CommandResult(
+                tuple(argv), 0,
+                "lofi-composer 148.60%\nlofi-liquidsoap 9.10%\nunrelated 50.00%\n", "",
+            )
 
-    usage = asyncio.run(supervisor(repo, Stats()).cpu_usage(["lofi-composer"]))
+    stats = Stats()
+    usage = asyncio.run(
+        supervisor(repo, stats).cpu_usage(["lofi-composer", "lofi-liquidsoap", "lofi-composer-next"])
+    )
     assert usage == {"lofi-composer": 1.486, "lofi-liquidsoap": 0.091}
+    # Real docker fails the whole call if any named container is missing.
+    assert not any("lofi-composer-next" in arg for arg in stats.calls[0])
 
 
 def test_a_runtime_filename_cannot_escape_the_run_directory(repo: Path, docker: FakeDocker) -> None:
@@ -572,3 +580,19 @@ def test_the_probe_asks_for_the_hardware_the_encoder_needs(
     assert "--gpus" in by_encoder["h264_nvenc"]
     assert "/dev/dri" in by_encoder["h264_qsv"]
     assert "--gpus" not in by_encoder["libx264"]
+
+
+def test_channel_cores_does_not_count_a_hyphenated_sibling() -> None:
+    from types import SimpleNamespace
+
+    from ambient.main import AppState
+
+    app = AppState.__new__(AppState)
+    app.supervisor = SimpleNamespace(
+        liquidsoap_container=lambda n: f"{n}-liquidsoap",
+        composer_container=lambda n, slot_next=False: f"{n}-composer{'-next' if slot_next else ''}",
+        visualizer_container=lambda n: f"{n}-visualizer",
+    )
+    app.cpu = {"lofi-liquidsoap": 0.1, "lofi-2-liquidsoap": 0.5, "lofi-2-composer": 0.9}
+    assert app.channel_cores("lofi") == 0.1
+    assert app.channel_cores("lofi-2") == 1.4

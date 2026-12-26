@@ -1,6 +1,6 @@
 // Home: every channel at a glance, and the activity feed.
 
-import { basename, channelTone, fmtNum, fmtUptime, healthTone, metricTone, stateTone } from '../../render.js';
+import { basename, channelTone, fmtNum, fmtUptime, healthTone, metricTone, mp3Only, stateTone } from '../../render.js';
 import { hashFor } from '../lib/nav.js';
 import { state } from '../data/store.js';
 import { icon } from '../lib/icons.js';
@@ -73,7 +73,10 @@ function channelCard(name) {
     const live = ch.state === 'running' || ch.state === 'degraded' || ch.state === 'starting';
     metrics.replaceChildren();
     metrics.hidden = !live;
-    if (live) {
+    if (live && mp3Only(ch)) {
+      // No encoder or relay leg: speed, fps, kb/s and hls do not exist here.
+      if (metricTone('buffer', ch.liquidsoap_buffer) === 'warn') metrics.append(metricChip('buffer', ch.liquidsoap_buffer || DASH, 'warn'));
+    } else if (live) {
       metrics.append(
         metricChip('speed', fmtNum(ch.speed, 3, 'x'), metricTone('speed', ch.speed)),
         metricChip('fps', fmtNum(ch.fps, 1)),
