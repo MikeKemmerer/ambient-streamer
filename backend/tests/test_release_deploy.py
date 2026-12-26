@@ -39,7 +39,6 @@ def deploy_repo(tmp_path: Path) -> tuple[Path, Path, Path]:
 
     docker_log = root / "docker.log"
     channel_log = root / "channel.log"
-    gh_log = root / "gh.log"
     executable(
         fake_bin / "docker",
         """#!/bin/sh
