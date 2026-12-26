@@ -244,6 +244,12 @@ async def channel_status(
         # The selected plugin is reported either way, so this is the only field
         # that answers "is anything actually being drawn".
         "visualization_enabled": channel.visualization_enabled,
+        # False means turning the visualization on replaces the compositor.
+        "visualization_layer": (
+            await state.supervisor.has_visualization_layer(name)
+            if composer and containers.composer.running
+            else channel.visualization_enabled
+        ),
         "visualizer_state": (
             visualizer.status
             if visualizer.exists
@@ -516,12 +522,21 @@ async def patch_channel(
     config = ChannelConfig.model_validate(data)
     if config.name != name:
         raise ApiError(400, "immutable_field", "a channel cannot be renamed")
+    replaces_composer = (
+        running
+        and config.visualization.enabled
+        and not channel.config.visualization.enabled
+        and not await state.supervisor.has_visualization_layer(name)
+    )
     save_channel_config(channel.directory, config)
     try:
         recompile(
             state,
             name,
-            preserve_visualizer_accent=running and body.visualization is not None,
+            # A new compositor bakes the accent afresh, so there is none to keep.
+            preserve_visualizer_accent=(
+                running and body.visualization is not None and not replaces_composer
+            ),
         )
     except ApiError:
         save_channel_config(channel.directory, channel.config)
@@ -543,6 +558,8 @@ async def patch_channel(
             visualizer_action = "recreate"
 
         if visualizer_action is not None and running:
+            if replaces_composer:
+                state.supervisor.approve_composer_replacement(name)
             generation = queue_visualizer_action(
                 state,
                 name,
@@ -574,7 +591,7 @@ async def patch_channel(
         "warnings": reloaded.warnings,
         "visualizer_action": visualizer_action,
         "generation": generation,
-        "composer_restarted": False,
+        "composer_restarted": replaces_composer,
     }
 
 

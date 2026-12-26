@@ -223,3 +223,60 @@ def test_concurrent_disable_then_enable_preserves_the_newest_intent(
     assert second_response.status_code == 202
     assert first_response.json()["generation"] < second_response.json()["generation"]
     assert config_of(repo)["visualization"]["enabled"] is True
+
+
+def test_the_composer_is_built_without_a_layer_when_off(api, repo) -> None:
+    from ambient.supervisor import render_compose
+
+    client, state = api
+    template = repo / "docker" / "compose.channel.yml.j2"
+    if not template.is_file():
+        template.parent.mkdir(exist_ok=True)
+        source = __import__("pathlib").Path(__file__).resolve().parents[2]
+        template.write_text(
+            (source / "docker" / "compose.channel.yml.j2").read_text(encoding="utf-8"), "utf-8"
+        )
+
+    def layer() -> str:
+        document = __import__("yaml").safe_load(
+            render_compose(state.workspace, state.channel("lofi"))
+        )
+        return document["services"]["lofi-composer"]["environment"]["VIZ_LAYER"]
+
+    assert layer() == "on"
+    client.patch("/api/channels/lofi", headers=AUTH, json={"visualization": {"enabled": False}})
+    assert layer() == "off"
+
+
+def test_enabling_reports_when_it_replaces_the_composer(api, docker) -> None:
+    from tests.conftest import eventually
+
+    client, state = api
+    state.supervisor.takeover_timeout = 0.05
+    state.supervisor.takeover_poll = 0.01
+    client.patch("/api/channels/lofi", headers=AUTH, json={"visualization": {"enabled": False}})
+    docker.states["lofi-composer"] = RUNNING_STATE
+    docker.envs["lofi-composer"] = "VIZ_LAYER=off\n"
+    assert client.get("/api/channels/lofi", headers=AUTH).json()["visualization_layer"] is False
+
+    response = client.patch(
+        "/api/channels/lofi", headers=AUTH, json={"visualization": {"enabled": True}}
+    )
+
+    assert response.status_code == 202
+    assert response.json()["composer_restarted"] is True
+    assert eventually(lambda: docker.calls_matching("--force-recreate", "lofi-composer"))
+
+
+def test_opacity_is_only_saved_when_there_is_no_layer(api, docker) -> None:
+    client, _state = api
+    client.patch("/api/channels/lofi", headers=AUTH, json={"visualization": {"enabled": False}})
+    docker.states["lofi-composer"] = RUNNING_STATE
+    docker.envs["lofi-composer"] = "VIZ_LAYER=off\n"
+
+    response = client.put(
+        "/api/channels/lofi/visualization/opacity", headers=AUTH, json={"opacity": 0.4}
+    )
+
+    assert response.json()["live"] is False
+    assert not any("lut@vizop" in " ".join(call) for call in docker.calls)

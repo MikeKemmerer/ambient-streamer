@@ -180,8 +180,8 @@ export const api = {
   plugins: () => request('GET', '/api/plugins'),
   setVisualization: (name, active) =>
     request('PUT', `/api/channels/${enc(name)}/visualization`, { active }),
-  // Starts or stops only the isolated visualizer child. The compositor and
-  // stream keep running on the framekeeper's transparent fallback.
+  // Starts or stops the isolated visualizer child. Turning it on also replaces a
+  // compositor whose status reports visualization_layer: false.
   setVisualizationEnabled: (name, enabled) =>
     request('PATCH', `/api/channels/${enc(name)}`, { visualization: { enabled } }),
 

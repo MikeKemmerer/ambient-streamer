@@ -413,6 +413,7 @@ class Supervisor:
     _locks: dict[str, asyncio.Lock] = field(default_factory=dict, repr=False)
     _probes: dict[str, ProbeResult] = field(default_factory=dict, repr=False)
     _visualizer_generations: dict[str, int] = field(default_factory=dict, repr=False)
+    _replacement_approved: set[str] = field(default_factory=set, repr=False)
 
     # ---------------------------------------------------------------- naming
 
@@ -561,6 +562,21 @@ class Supervisor:
     async def visualizer_status(self, name: str) -> ContainerInfo:
         channel_directory(self.workspace, name)
         return await self.inspect(self.visualizer_container(name))
+
+    async def has_visualization_layer(self, name: str) -> bool:
+        """Whether the running composer's graph can show a visualization at all.
+
+        Asked of the container, not the config: the graph is fixed at launch, so
+        the two differ from the moment the switch is changed until a restart.
+        Composers older than the switch do not carry it and always have a layer.
+        """
+        container = self.composer_container(name, slot_next=await self.live_slot(name))
+        result = await self.docker_argv(
+            ["inspect", "--type", "container", "--format",
+             "{{range .Config.Env}}{{println .}}{{end}}", container],
+            timeout=20.0,
+        )
+        return "VIZ_LAYER=off" not in result.stdout.split()
 
     async def visualizer_readiness(self, name: str) -> VisualizerReadiness:
         text = await self.read_run_file(name, VISUALIZATION_STATUS)
@@ -739,6 +755,14 @@ class Supervisor:
             await self._announce(name, ChannelState.STOPPED)
             return result
 
+    def approve_composer_replacement(self, name: str) -> None:
+        """Let the next visualizer start replace a composer that has no layer.
+
+        One use, and granted only by the operator's switch: a plugin change or a
+        scheduled preset must never open a new YouTube ingest session by itself.
+        """
+        self._replacement_approved.add(name)
+
     async def start_visualizer(
         self, name: str, *, generation: int | None = None
     ) -> VisualizerAction:
@@ -768,6 +792,16 @@ class Supervisor:
                 raise ChannelBusy(
                     f"channel {name!r} has no running composer/framekeeper for its visualizer"
                 )
+            approved = name in self._replacement_approved
+            self._replacement_approved.discard(name)
+            if action != "stop" and not await self.has_visualization_layer(name):
+                if not approved:
+                    raise ChannelBusy(
+                        f"channel {name!r} was started without a visualization layer; "
+                        "turn the visualization off and on again, or restart the channel"
+                    )
+                await self._replace_composer(name)
+                composer, composer_id = await self._running_composer_identity(name)
 
             service = self.visualizer_container(name)
             if action == "start":
@@ -825,56 +859,60 @@ class Supervisor:
                 container = self.liquidsoap_container(name)
                 return {"outgoing": container, "incoming": container, "took_over": True}
         async with self.lock(name):
-            from_next = await self.live_slot(name)
-            to_next = not from_next
-            outgoing = self.composer_container(name, slot_next=from_next)
-            incoming = self.composer_container(name, slot_next=to_next)
+            return await self._replace_composer(name)
 
-            await self._announce(name, ChannelState.STARTING, phase="make-before-break")
-            # A relay takeover breaks the outgoing publisher's sockets. Disable
-            # Docker's restart policy first or both slots repeatedly respawn and
-            # displace one another before cleanup can run.
-            (await self.docker_argv(["update", "--restart=no", outgoing])).check()
-            try:
-                with _override_file(name, incoming) as override:
-                    (
-                        await self.compose(
-                            name,
-                            [
-                                "up", "-d", "--no-deps", "--force-recreate",
-                                f"{name}{COMPOSER_SUFFIX}",
-                            ],
-                            slot_next=to_next,
-                            extra_files=[override] if to_next else [],
-                        )
-                    ).check()
-                    claimed = await self._await_takeover(name, incoming, slot_next=to_next)
-            except Exception:
-                with _override_file(name, incoming) as incoming_override:
+    async def _replace_composer(self, name: str) -> dict[str, object]:
+        """The composer hand-over itself. The caller holds the channel lock."""
+        from_next = await self.live_slot(name)
+        to_next = not from_next
+        outgoing = self.composer_container(name, slot_next=from_next)
+        incoming = self.composer_container(name, slot_next=to_next)
+
+        await self._announce(name, ChannelState.STARTING, phase="make-before-break")
+        # A relay takeover breaks the outgoing publisher's sockets. Disable
+        # Docker's restart policy first or both slots repeatedly respawn and
+        # displace one another before cleanup can run.
+        (await self.docker_argv(["update", "--restart=no", outgoing])).check()
+        try:
+            with _override_file(name, incoming) as override:
+                (
                     await self.compose(
                         name,
-                        ["rm", "--stop", "--force", f"{name}{COMPOSER_SUFFIX}"],
+                        [
+                            "up", "-d", "--no-deps", "--force-recreate",
+                            f"{name}{COMPOSER_SUFFIX}",
+                        ],
                         slot_next=to_next,
-                        extra_files=[incoming_override] if to_next else [],
+                        extra_files=[override] if to_next else [],
                     )
-                (await self.docker_argv(
-                    ["update", "--restart=unless-stopped", outgoing]
-                )).check()
-                state = await self.inspect(outgoing)
-                if not state.running:
-                    (await self.docker_argv(["start", outgoing])).check()
-                raise
-
-            with _override_file(name, outgoing) as outgoing_override:
+                ).check()
+                claimed = await self._await_takeover(name, incoming, slot_next=to_next)
+        except Exception:
+            with _override_file(name, incoming) as incoming_override:
                 await self.compose(
                     name,
                     ["rm", "--stop", "--force", f"{name}{COMPOSER_SUFFIX}"],
-                    slot_next=from_next,
-                    extra_files=[outgoing_override] if from_next else [],
+                    slot_next=to_next,
+                    extra_files=[incoming_override] if to_next else [],
                 )
+            (await self.docker_argv(
+                ["update", "--restart=unless-stopped", outgoing]
+            )).check()
+            state = await self.inspect(outgoing)
+            if not state.running:
+                (await self.docker_argv(["start", outgoing])).check()
+            raise
 
-            await self._announce(name, ChannelState.RUNNING, phase="restarted")
-            return {"outgoing": outgoing, "incoming": incoming, "took_over": claimed}
+        with _override_file(name, outgoing) as outgoing_override:
+            await self.compose(
+                name,
+                ["rm", "--stop", "--force", f"{name}{COMPOSER_SUFFIX}"],
+                slot_next=from_next,
+                extra_files=[outgoing_override] if from_next else [],
+            )
+
+        await self._announce(name, ChannelState.RUNNING, phase="restarted")
+        return {"outgoing": outgoing, "incoming": incoming, "took_over": claimed}
 
     async def _await_takeover(
         self, name: str, container: str, *, slot_next: bool, timeout: float | None = None

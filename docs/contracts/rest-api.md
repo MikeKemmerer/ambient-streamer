@@ -52,6 +52,7 @@ is unset while bound to anything other than loopback.
   "current_slide": "forest.jpg",
   "visualization": "showfreqs-bars",
   "visualization_enabled": true,
+  "visualization_layer": true,
   "encoder": "libx264",
   "encoder_requested": "h264_nvenc",
   "fps": 30.0,
@@ -180,7 +181,7 @@ questions, and only one of them saves anything:
 
 | | Branches render? | Cost | Change costs |
 |---|---|---|---|
-| `enabled: false` | no | the floor | a restart |
+| `enabled: false` | no | the floor, from the next compositor start | nothing to turn off; a restart to turn back on |
 | `enabled: true, visible: false` | yes | same as on | one frame |
 | `enabled: true, visible: true` | yes | same as on | — |
 
@@ -209,9 +210,14 @@ dilation passes in addition to their filter-native settings.
 
 `PATCH /api/channels/{name}` with `{"visualization": {"enabled": false}}`.
 
-Live child control: off stops only `<channel>-visualizer`; on starts it again.
-The stable compositor keeps receiving transparent fallback, and `active` is
-left alone so switching it back on restores the same look.
+Off stops only `<channel>-visualizer` and never interrupts the stream. `active`
+is left alone so switching it back on restores the same look.
+
+The running compositor keeps its idle layer until it next starts, and is then
+built without one. Status reports which through `visualization_layer`. When that
+is `false` on a running channel, turning the visualization on **replaces the
+compositor** and opens a new YouTube ingest session; the response says so with
+`"composer_restarted": true`. Ask the operator first.
 
 Off is the largest lever a channel has, because it removes the plugin branches,
 the selector and the alpha composite together. Measured on a live 1080p30

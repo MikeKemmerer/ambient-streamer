@@ -70,6 +70,12 @@ if [[ -z "$PUBLISH_VIDEO" ]]; then
   if [[ "$PUBLISH_PROGRAM" == "off" ]]; then PUBLISH_VIDEO=on; else PUBLISH_VIDEO=off; fi
 fi
 
+# Whether the graph has a visualization layer at all. An idle layer still costs
+# about a core at 1080p, so a channel with the visualization off is built without
+# one. Only exactly "off" drops it: an older compose file sends nothing.
+VIZ_LAYER="${VIZ_LAYER:-on}"
+[[ "$VIZ_LAYER" == "off" ]] || VIZ_LAYER=on
+
 # Standby is the overlay's timeline switch. The framekeeper keeps the stable
 # layer alive whether or not a visualizer child exists.
 VIZ_VISIBLE="${VIZ_VISIBLE:-on}"
@@ -195,7 +201,11 @@ trap cleanup EXIT INT TERM
 SOURCE_REVISION="${SOURCE_REVISION:-${IMAGE_REVISION:-unknown}}"
 [[ "$SOURCE_REVISION" =~ ^[A-Za-z0-9._-]{1,128}$ ]] || SOURCE_REVISION=unknown
 ok "runtime source=ffmpeg/entrypoint.sh revision=$SOURCE_REVISION"
-ok "visualization layer=${LAYER_WIDTH}x${LAYER_HEIGHT}@${LAYER_FPS} stale=350ms"
+if [[ "$VIZ_LAYER" == "on" ]]; then
+  ok "visualization layer=${LAYER_WIDTH}x${LAYER_HEIGHT}@${LAYER_FPS} stale=350ms"
+else
+  ok "visualization layer=none"
+fi
 
 # ------------------------------------------------------------- bitrate ladder
 # youtube-ingest skill. Bufsize is always 2x video bitrate.
@@ -316,37 +326,47 @@ AUDIO_BRANCHES=${#AUDIO_TAPS[@]}
 #              color could only ever tint the photograph *behind* the
 #              visualization, and the visualization is the brightest element in
 #              the frame — which is why the channel looked stuck.
+#
+# Order is what keeps this cheap: the producer runs at a fraction of FPS, so
+# anything done to a slide before `fps` runs once per slide frame instead of once
+# per output frame. `realtime` must still follow `fps` (slideshow.md).
+CONFORM="format=yuv420p,setsar=1"
+PACE="fps=${FPS}:start_time=0,realtime,zmq@ctl=bind_address=tcp\\\\://${ZMQ_BIND_HOST}\\\\:${ZMQ_BIND_PORT}"
+# eval=frame is not commandable, so it can only be set here.
+GRADE="eq@eq=eval=frame:contrast=1:brightness=${INIT_BRIGHTNESS}:saturation=${INIT_SATURATION}"
+GRADE+=":gamma_r=${INIT_GAMMA_R}:gamma_g=${INIT_GAMMA_G}:gamma_b=${INIT_GAMMA_B}"
+GRADE+=",hue@hue=h=${INIT_HUE},${CONFORM}"
 {
-  printf '%s' "[1:v]fps=${FPS}:start_time=0,realtime,"
-  printf '%s' "zmq@ctl=bind_address=tcp\\\\://${ZMQ_BIND_HOST}\\\\:${ZMQ_BIND_PORT},"
-  printf '%s' "format=yuv420p,setsar=1[base];"
-  printf '%s' "[2:v]scale=${WIDTH}:${HEIGHT}:flags=fast_bilinear,fps=${FPS},realtime,"
-  printf '%s' "hue@viz=h=${INIT_VIZ_HUE}:s=${INIT_VIZ_SATURATION},split=2[vizc][vizm];"
-  # The visualization draws on black, so its own luma is its coverage. Turning
-  # that into a real alpha channel is what lets a bar be the accent color rather
-  # than merely tint whatever is behind it: measured, an additive chroma blend
-  # rendered green bars over orange artwork as brighter orange, because adding a
-  # chroma offset cannot replace the chroma already there.
-  printf '%s' "[vizm]format=gray,lut@vizop=y='(val-16)*1.16438356*${VIZ_OPACITY}'[vizalpha];"
-  printf '%s' "[vizc][vizalpha]alphamerge[vizrgba];"
-  # enable is timeline, so the backend can bypass the overlay on the running
-  # graph in one frame.
-  printf '%s' "[base][vizrgba]overlay@viz=eof_action=pass:format=auto:enable=${VIZ_ENABLE},"
-  # eval=frame is not commandable, so it can only be set here.
-  printf '%s' "eq@eq=eval=frame:contrast=1:brightness=${INIT_BRIGHTNESS}:saturation=${INIT_SATURATION}"
-  printf '%s' ":gamma_r=${INIT_GAMMA_R}:gamma_g=${INIT_GAMMA_G}:gamma_b=${INIT_GAMMA_B},"
-  printf '%s' "hue@hue=h=${INIT_HUE},format=yuv420p,setsar=1[vfull];"
+  if [[ "$VIZ_LAYER" == "on" ]]; then
+    printf '%s' "[1:v]${CONFORM},${PACE}[base];"
+    printf '%s' "[2:v]fps=${FPS},realtime,"
+    printf '%s' "hue@viz=h=${INIT_VIZ_HUE}:s=${INIT_VIZ_SATURATION},split=2[vizc][vizm];"
+    # The visualization draws on black, so its own luma is its coverage. Turning
+    # that into a real alpha channel is what lets a bar be the accent color rather
+    # than merely tint whatever is behind it: measured, an additive chroma blend
+    # rendered green bars over orange artwork as brighter orange, because adding a
+    # chroma offset cannot replace the chroma already there.
+    printf '%s' "[vizm]format=gray,lut@vizop=y='(val-16)*1.16438356*${VIZ_OPACITY}'[vizalpha];"
+    # Scaled last, so the grade and alpha run at the smaller layer size.
+    printf '%s' "[vizc][vizalpha]alphamerge,scale=${WIDTH}:${HEIGHT}:flags=fast_bilinear[vizrgba];"
+    # enable is timeline, so the backend can bypass the overlay on the running
+    # graph in one frame.
+    printf '%s' "[base][vizrgba]overlay@viz=eof_action=pass:format=auto:enable=${VIZ_ENABLE},"
+    printf '%s' "${GRADE}[vfull];"
+  else
+    printf '%s' "[1:v]${CONFORM},${GRADE},${PACE}[vfull];"
+  fi
   # Fan out to exactly the branches that have an output. An unused branch is a
   # whole extra scale+encode, which on a busy host is a channel's worth of CPU.
   printf '%s' "[vfull]split=${VIDEO_BRANCHES}"
   for label in "${VIDEO_TAPS[@]}"; do printf '[%s]' "$label"; done
   printf '%s' ";"
-  printf '%s' "[vpre]scale=${PREVIEW_WIDTH}:${PREVIEW_HEIGHT}:flags=fast_bilinear,fps=${PREVIEW_FPS}[vpreview];"
+  printf '%s' "[vpre]fps=${PREVIEW_FPS},scale=${PREVIEW_WIDTH}:${PREVIEW_HEIGHT}:flags=fast_bilinear[vpreview];"
   if [[ "$PUBLISH_VIDEO" == "on" ]]; then
     if [[ "$LOCAL_WIDTH" == "$WIDTH" && "$LOCAL_HEIGHT" == "$HEIGHT" ]]; then
       printf '%s' "[vloc]fps=${LOCAL_FPS}[vlocal];"
     else
-      printf '%s' "[vloc]scale=${LOCAL_WIDTH}:${LOCAL_HEIGHT}:flags=fast_bilinear,fps=${LOCAL_FPS}[vlocal];"
+      printf '%s' "[vloc]fps=${LOCAL_FPS},scale=${LOCAL_WIDTH}:${LOCAL_HEIGHT}:flags=fast_bilinear[vlocal];"
     fi
   fi
   printf '%s' "[0:a]aresample=44100:async=1000:first_pts=0,loudnorm=I=-14:TP=-1:LRA=11"
@@ -355,27 +375,40 @@ AUDIO_BRANCHES=${#AUDIO_TAPS[@]}
 } > "$GRAPH_FILE"
 log "filtergraph -> $GRAPH_FILE ($(wc -c < "$GRAPH_FILE") bytes)"
 # The active visualizer bakes this accent at its own launch. Publishing the
-# baseline lets the backend compute live hue rotation without guessing.
-printf '%s\n' "$ACCENT" > "${RUN_DIR}/viz-accent"
+# baseline lets the backend compute live hue rotation without guessing. Empty
+# without the layer: hue@viz does not exist, so nothing may address it.
+BAKED_ACCENT="$ACCENT"
+[[ "$VIZ_LAYER" == "on" ]] || BAKED_ACCENT=""
+printf '%s\n' "$BAKED_ACCENT" > "${RUN_DIR}/viz-accent"
 ok "color: ${COLOR_MODE} (composite hue=${INIT_HUE} saturation=${INIT_SATURATION} brightness=${INIT_BRIGHTNESS} gamma=${INIT_GAMMA_R}/${INIT_GAMMA_G}/${INIT_GAMMA_B}; viz hue=${INIT_VIZ_HUE} saturation=${INIT_VIZ_SATURATION})"
 
 # -------------------------------------------------------------------- producer
 # The producer also writes now.json: it owns the current slide, and it is the
 # only long-lived Python process here, so it merges Liquidsoap's track state.
-for pipe in "$SLIDES_FIFO" "$VIZ_FIFO"; do
-  [[ ! -e "$pipe" ]] || unlink "$pipe"
-  mkfifo -m 600 "$pipe"
-done
+make_fifo() {
+  [[ ! -e "$1" ]] || unlink "$1"
+  mkfifo -m 600 "$1"
+}
+make_fifo "$SLIDES_FIFO"
 SLIDES_FIFO_ID="$(path_identity "$SLIDES_FIFO")"
-VIZ_FIFO_ID="$(path_identity "$VIZ_FIFO")"
 
-"$PYTHON_BIN" "$FRAMEKEEPER_BIN" \
-  --input "$VIZ_SOCKET" \
-  --width "$LAYER_WIDTH" --height "$LAYER_HEIGHT" --fps "$LAYER_FPS" \
-  --stale-seconds 0.35 --status "$VIZ_STATUS" \
-  > "$VIZ_FIFO" &
-FRAMEKEEPER_PID=$!
-ok "framekeeper pid $FRAMEKEEPER_PID -> $VIZ_FIFO"
+LAYER_INPUT=()
+if [[ "$VIZ_LAYER" == "on" ]]; then
+  make_fifo "$VIZ_FIFO"
+  VIZ_FIFO_ID="$(path_identity "$VIZ_FIFO")"
+  "$PYTHON_BIN" "$FRAMEKEEPER_BIN" \
+    --input "$VIZ_SOCKET" \
+    --width "$LAYER_WIDTH" --height "$LAYER_HEIGHT" --fps "$LAYER_FPS" \
+    --stale-seconds 0.35 --status "$VIZ_STATUS" \
+    > "$VIZ_FIFO" &
+  FRAMEKEEPER_PID=$!
+  ok "framekeeper pid $FRAMEKEEPER_PID -> $VIZ_FIFO"
+  LAYER_INPUT=(
+    -f rawvideo -pixel_format yuv420p
+    -video_size "${LAYER_WIDTH}x${LAYER_HEIGHT}" -framerate "$LAYER_FPS"
+    -i "$VIZ_FIFO"
+  )
+fi
 
 CHANNEL_NAME="$CHANNEL_NAME" \
 RUN_DIR="$RUN_DIR" \
@@ -387,7 +420,7 @@ LIQ_TELNET_PORT="$LIQ_TELNET_PORT" \
   --width "$WIDTH" --height "$HEIGHT" --fps "$PRODUCER_FPS" \
   --zmq-endpoint "tcp://${ZMQ_BIND_HOST}:${ZMQ_BIND_PORT}" \
   --color-mode "$COLOR_MODE" \
-  --baked-accent "$ACCENT" \
+  --baked-accent "$BAKED_ACCENT" \
   > "$SLIDES_FIFO" &
 PRODUCER_PID=$!
 ok "producer pid $PRODUCER_PID at ${PRODUCER_FPS} fps, ${WIDTH}x${HEIGHT}"
@@ -451,9 +484,7 @@ fi
   -reconnect_delay_max 5 \
   -i "$AUDIO_URL" \
   -f image2pipe -framerate "$PRODUCER_FPS" -i pipe:0 \
-  -f rawvideo -pixel_format yuv420p \
-  -video_size "${LAYER_WIDTH}x${LAYER_HEIGHT}" -framerate "$LAYER_FPS" \
-  -i "$VIZ_FIFO" \
+  "${LAYER_INPUT[@]}" \
   -filter_complex_script "$GRAPH_FILE" \
   "${OUTPUTS[@]}" \
   < "$SLIDES_FIFO" &

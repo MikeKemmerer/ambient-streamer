@@ -386,15 +386,24 @@ export async function stopSounds(name) {
 export async function confirmVizPower(name, target) {
   if (!ensureUnlocked()) return false;
   const live = channelIsRunning(name);
+  // The running compositor has no layer to draw on, so turning it on replaces it.
+  const replaces = live && target
+    && (state.channels.get(name) || {}).visualization_layer === false;
   const ok = await confirmSheet({
     title: target ? 'Turn the visualization on?' : 'Turn the visualization off?',
-    tone: 'info',
-    body: live
+    tone: replaces ? 'danger' : 'info',
+    callout: replaces ? 'Restarts the channel: roughly a 1 s gap on air and a new YouTube ingest session.' : undefined,
+    calloutTone: 'bad',
+    body: replaces
+      ? 'The compositor was started without a visualization layer to save CPU, so it has to be replaced.'
+      : live
       ? (target
         ? 'Starts the selected visualizer child. The compositor and stream keep running.'
-        : 'Stops only the visualizer child. The compositor and stream keep running on a transparent fallback.')
+        : 'Stops only the visualizer child; the stream keeps running. The next channel restart also frees the idle layer\u2019s CPU.')
       : 'Saved now and applied the next time the channel starts.',
-    confirm: { label: target ? 'Turn on' : 'Turn off', mode: 'tap', icon: 'check' },
+    confirm: replaces
+      ? { label: 'Hold to restart with it on', mode: 'hold', ms: 1500, icon: 'restart', variant: 'danger' }
+      : { label: target ? 'Turn on' : 'Turn off', mode: 'tap', icon: 'check' },
   });
   if (!ok) return false;
   const result = await guard(`visualization ${target ? 'on' : 'off'}`, () => api.setVisualizationEnabled(name, target));
@@ -405,7 +414,8 @@ export async function confirmVizPower(name, target) {
   const queued = queueVizCompletion(name, result, {
     kind: 'power',
     label: `visualization ${target ? 'on' : 'off'}`,
-    success: target ? 'visualizer child started; stream unchanged' : 'visualizer child stopped; stream unchanged',
+    success: result.composer_restarted ? 'compositor replaced and visualizer child started'
+      : target ? 'visualizer child started; stream unchanged' : 'visualizer child stopped; stream unchanged',
   });
   if (!queued) {
     toast('ok', `visualization ${target ? 'on' : 'off'}`,

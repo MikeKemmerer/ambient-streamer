@@ -16,26 +16,35 @@ Read it out of the running container — it is written to a file at launch:
 docker exec <channel>-composer cat /run/ambient/<channel>/filtergraph.txt
 ```
 
-With a single hot plugin it is:
+With the visualization on it is:
 
 ```
-[1:v]fps=30:start_time=0,realtime,
-     zmq@ctl=bind_address=tcp\://127.0.0.1\:5555,
-     eq@eq=eval=frame:contrast=1:brightness=0:saturation=1,
-     hue@hue=h=0,format=yuv420p,setsar=1[base];
-[0:a]showfreqs@viz=s=1280x720:mode=bar:...:colors=0x4FC3F7,fps=30,format=yuv420p,setsar=1[viz0];
-[viz0]null[viz];
-[base][viz]blend=all_mode=screen:all_opacity=0.65,format=yuv420p[vfull];
+[1:v]format=yuv420p,setsar=1,fps=30:start_time=0,realtime,
+     zmq@ctl=bind_address=tcp\\://127.0.0.1\\:5555[base];
+[2:v]fps=30,realtime,hue@viz=h=0:s=1,split=2[vizc][vizm];
+[vizm]format=gray,lut@vizop=y='(val-16)*1.16438356*0.65'[vizalpha];
+[vizc][vizalpha]alphamerge,scale=1920:1080:flags=fast_bilinear[vizrgba];
+[base][vizrgba]overlay@viz=eof_action=pass:format=auto:enable=1,
+     eq@eq=eval=frame:contrast=1:brightness=0:saturation=1:...,
+     hue@hue=h=0,format=yuv420p,setsar=1[vfull];
 [vfull]split=2[vmain][vpre];
-[vpre]scale=640:360:flags=fast_bilinear,fps=15[vpreview];
+[vpre]fps=15,scale=640:360:flags=fast_bilinear[vpreview];
 [0:a]aresample=44100:async=1000:first_pts=0,loudnorm=I=-14:TP=-1:LRA=11,asplit=2[amain][apreview]
 ```
 
-With two or more hot plugins, `[viz0]null[viz]` is replaced by
-`[viz0][viz1]...streamselect@sel=inputs=N:map=<active>[viz]`.
+A channel started with it off has no input 2, and grades each slide before duplicating it:
 
-Input **0 is audio** (Icecast), input **1 is video** (the slideshow producer on `image2pipe`).
-That ordering is deliberate: it makes a plugin fragment's literal `[0:a]` correct as written.
+```
+[1:v]format=yuv420p,setsar=1,eq@eq=...,hue@hue=h=0,format=yuv420p,setsar=1,
+     fps=30:start_time=0,realtime,zmq@ctl=...[vfull];
+```
+
+Filter order is the cost: anything after `fps` runs per output frame, anything before it per
+slide frame. Measured at 1080p30 without the encoder: 1.46 cores on, 0.58 off.
+
+Input **0 is audio** (Icecast), input **1 is video** (the slideshow producer on `image2pipe`),
+and input **2 is the visualization layer** from the framekeeper. The plugin itself runs in the
+separate visualizer container.
 
 ---
 
@@ -309,7 +318,7 @@ Two different switches, and only one of them saves anything:
 
 | | Branches render? | Cost | Changing it |
 |---|---|---|---|
-| `visualization.enabled: false` | no | the pipeline floor | a restart |
+| `visualization.enabled: false` | no | the pipeline floor, from the next compositor start | off is live; back on replaces the compositor |
 | `enabled: true, visible: false` | yes | same as on | one frame |
 | `enabled: true, visible: true` | yes | same as on | — |
 

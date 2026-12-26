@@ -7,7 +7,7 @@ import { basename, channelTone } from '../../render.js';
 
 export const STATUS_KEYS = [
   'state', 'health', 'uptime_seconds', 'current_track', 'next_track', 'current_slide',
-  'visualization', 'visualization_enabled', 'encoder', 'encoder_requested', 'fps', 'speed',
+  'visualization', 'visualization_enabled', 'visualization_layer', 'encoder', 'encoder_requested', 'fps', 'speed',
   'bitrate_kbps', 'cpu_cores', 'liquidsoap_buffer', 'rtmp', 'hls',
 ];
 const DETAIL_KEYS = ['fault', 'fault_detail', 'warnings'];
