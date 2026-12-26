@@ -413,6 +413,7 @@ class Supervisor:
     _locks: dict[str, asyncio.Lock] = field(default_factory=dict, repr=False)
     _probes: dict[str, ProbeResult] = field(default_factory=dict, repr=False)
     _visualizer_generations: dict[str, int] = field(default_factory=dict, repr=False)
+    _replacement_approved: set[str] = field(default_factory=set, repr=False)
 
     # ---------------------------------------------------------------- naming
 
@@ -754,6 +755,14 @@ class Supervisor:
             await self._announce(name, ChannelState.STOPPED)
             return result
 
+    def approve_composer_replacement(self, name: str) -> None:
+        """Let the next visualizer start replace a composer that has no layer.
+
+        One use, and granted only by the operator's switch: a plugin change or a
+        scheduled preset must never open a new YouTube ingest session by itself.
+        """
+        self._replacement_approved.add(name)
+
     async def start_visualizer(
         self, name: str, *, generation: int | None = None
     ) -> VisualizerAction:
@@ -783,8 +792,14 @@ class Supervisor:
                 raise ChannelBusy(
                     f"channel {name!r} has no running composer/framekeeper for its visualizer"
                 )
+            approved = name in self._replacement_approved
+            self._replacement_approved.discard(name)
             if action != "stop" and not await self.has_visualization_layer(name):
-                # Built with the visualization off, so there is nothing to feed.
+                if not approved:
+                    raise ChannelBusy(
+                        f"channel {name!r} was started without a visualization layer; "
+                        "turn the visualization off and on again, or restart the channel"
+                    )
                 await self._replace_composer(name)
                 composer, composer_id = await self._running_composer_identity(name)
 

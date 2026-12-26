@@ -29,7 +29,9 @@ container; a composer without the variable predates it and has a layer.
   stops; the idle layer goes away at the next compositor start.
 - **Turning it on replaces the compositor only when it has no layer**, by the
   usual make-before-break hand-over, then starts the child. That costs a new
-  YouTube ingest session, so the UI must ask first.
+  YouTube ingest session, so the UI must ask first. The approval is good for one
+  attempt: a plugin switch, tuning or a scheduled preset never replaces the
+  compositor, and fails with an explanation if there is no layer to draw on.
 
 ## Stable compositor input
 

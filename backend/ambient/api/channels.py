@@ -558,6 +558,8 @@ async def patch_channel(
             visualizer_action = "recreate"
 
         if visualizer_action is not None and running:
+            if replaces_composer:
+                state.supervisor.approve_composer_replacement(name)
             generation = queue_visualizer_action(
                 state,
                 name,

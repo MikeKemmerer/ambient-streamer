@@ -183,9 +183,10 @@ at ≥0.97. **Any** compositor exit is a fault regardless of exit code. `drop` a
 
 ## Restarts
 
-Visualization plugin, enabled state, and plugin parameters never restart the
+Visualization plugin and plugin parameters never restart the
 compositor. They start, stop, or replace only `<channel>-visualizer`. Resolution
-and anything in `.env` still require a compositor replacement.
+and anything in `.env` still require a compositor replacement, as does turning the
+visualization on when the compositor was launched without the layer.
 
 `visualization.visible` is the exception. It rides the composite overlay's
 timeline `enable` over zmq, lands in one frame, and was confirmed on a running

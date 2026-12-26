@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from ambient.config import ConfigError, load_workspace
-from ambient.supervisor import CommandResult, Supervisor, SupervisorError
+from ambient.supervisor import ChannelBusy, CommandResult, Supervisor, SupervisorError
 from ambient.zmqctl import ZmqValidationError
 from tests.conftest import EXITED_STATE, RUNNING_STATE, FakeDocker
 
@@ -332,11 +332,33 @@ def test_a_composer_without_the_layer_is_replaced_before_the_visualizer_starts(
     docker.states["lofi-composer"] = RUNNING_STATE
     docker.envs["lofi-composer"] = "FPS=30\nVIZ_LAYER=off\n"
 
-    applied = asyncio.run(supervisor(repo, docker).start_visualizer("lofi"))
+    sup = supervisor(repo, docker)
+    sup.approve_composer_replacement("lofi")
+    applied = asyncio.run(sup.start_visualizer("lofi"))
 
     assert applied.applied
     ups = [call[-1] for call in docker.compose_calls() if "up" in call]
     assert ups == ["lofi-composer", "lofi-visualizer"]
+
+
+def test_a_composer_is_never_replaced_without_a_fresh_approval(repo: Path) -> None:
+    """A failed swap leaves the channel enabled with no layer; a later plugin
+    switch or scheduled preset must not retry it behind the operator's back."""
+    docker = VisualizerDocker()
+    docker.states["lofi-composer"] = RUNNING_STATE
+    docker.envs["lofi-composer"] = "VIZ_LAYER=off\n"
+    docker.fail.add("--force-recreate lofi-composer")
+    sup = supervisor(repo, docker)
+
+    sup.approve_composer_replacement("lofi")
+    with pytest.raises(SupervisorError):
+        asyncio.run(sup.start_visualizer("lofi"))
+    docker.fail.clear()
+    docker.calls.clear()
+
+    with pytest.raises(ChannelBusy, match="without a visualization layer"):
+        asyncio.run(sup.recreate_visualizer("lofi"))
+    assert docker.compose_calls() == []
 
 
 def test_stopping_the_visualizer_never_replaces_the_composer(repo: Path) -> None:
