@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Generates Icecast fallback MP3s.
 #
+# Channels fall back to their live /<mount>-silence mount (docker-compose.yml
+# `silence`); only default.mp3 is still served, as the last resort behind it.
+# Per-channel files are no longer referenced by the Icecast config.
+#
 # The fallback file MUST be encoded identically to the live stream — MP3
 # 256 kbps / 44.1 kHz / stereo. Icecast splices it into an already-open HTTP
 # connection, so a different sample rate, channel count or codec is a format

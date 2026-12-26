@@ -270,7 +270,8 @@ function mountLogs(host, ctx) {
 const TARGET_COPY = {
   youtube: ['YouTube', 'Public broadcast. Needs a stream key.'],
   video: ['Internal HLS \u2014 video', 'Full size on your network. Never reaches YouTube.'],
-  audio: ['Internal HLS \u2014 audio only', 'No video encode at all. The cheapest feed.'],
+  audio: ['Internal HLS \u2014 audio only', 'No video encode at all. The cheapest HLS feed.'],
+  mp3: ['MP3 stream', 'Liquidsoap\u2019s own MP3 mount. On its own, the channel runs no compositor: no preview, slides or visuals, about a tenth of the CPU.'],
 };
 
 function deliveryDraft(name) {
@@ -297,6 +298,7 @@ function mountDelivery(host, ctx) {
     const body = deliveryBody(name, form);
     const dirty = Object.keys(body).length > 0 || form.targets.join(',') !== base.targets.join(',');
     const wantsYouTube = form.targets.includes('youtube');
+    const mp3Alone = form.targets.length > 0 && form.targets.every((t) => t === 'mp3');
     const lock = (node) => { if (!editable) node.disabled = true; return node; };
 
     const apply = btn({
@@ -358,7 +360,10 @@ function mountDelivery(host, ctx) {
           ],
         })
         : null,
-      card({
+      mp3Alone
+        ? callout('MP3 only: the channel runs Liquidsoap alone, and listeners use its MP3 stream. Add any other target to bring the compositor back.', 'info', 'info')
+        : null,
+      mp3Alone ? null : card({
         title: 'Encoding',
         subtitle: `In effect: ${base.encoder || DASH} at ${base.fps || DASH} fps. "Use default" hands the setting back to the global one.`,
         children: [field('Encoder', encoder), field('Frame rate', fps), fpsDefault],

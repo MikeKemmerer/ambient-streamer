@@ -89,6 +89,29 @@ def liquidsoap_host(channel: str) -> str:
     return f"{channel}-liquidsoap"
 
 
+def _repo_relative(path: str, channel: str) -> str | None:
+    """Same mapping as the composer's now.json, so the UI reads one shape."""
+    value = path.strip().strip("'\"")
+    for mount, prefix in (("/media/common/", "common/"), ("/media/channel/", f"channels/{channel}/")):
+        if value.startswith(mount):
+            return prefix + value[len(mount):]
+    return value or None
+
+
+def now_playing(host: str, channel: str, *, port: int = TELNET_PORT, timeout: float = 2.0) -> dict:
+    """What an MP3-only channel is playing, asked of Liquidsoap directly.
+
+    A composer channel gets this from its now.json; one without a composer has
+    no writer for that file.
+    """
+    current = send(host, CURRENT, port=port, timeout=timeout).splitlines()[-1]
+    upcoming = send(host, NEXT, port=port, timeout=timeout).splitlines()[-1]
+    return {
+        "current_track": _repo_relative(current, channel),
+        "next_track": _repo_relative(upcoming, channel),
+    }
+
+
 def validate_uri(uri: str, allowed: Iterable[str]) -> str:
     """Only a track this channel already resolved may be put on air.
 

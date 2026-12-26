@@ -26,6 +26,7 @@ from .deps import (
     publish_visualization_event,
     queue_visualizer_action,
     recompile,
+    refuse_composerless,
     save_channel_config,
 )
 
@@ -142,6 +143,7 @@ async def set_visualization(
     state: AppState = VisualMutation,
 ) -> dict[str, Any]:
     channel = state.channel(name, resolve_media=False)
+    refuse_composerless(channel)
     registry = plugin_registry.load_registry(state.workspace.plugins_dir)
     changed = body.active != channel.config.visualization.active
     if changed and body.active not in registry:
@@ -205,6 +207,7 @@ async def set_hot_set(
 ) -> dict[str, Any]:
     """Preserve the deprecated field for compatibility; it has no runtime effect."""
     channel = state.channel(name, resolve_media=False)
+    refuse_composerless(channel)
     config = channel.config
     requested = list(dict.fromkeys(body.hot_set))
 
@@ -281,6 +284,7 @@ async def set_visible(
 ) -> dict[str, Any]:
     """Take the visualization overlay off air without stopping its child."""
     channel = state.channel(name, resolve_media=False)
+    refuse_composerless(channel)
     config = channel.config
     if not config.visualization.enabled:
         raise ApiError(
@@ -331,6 +335,7 @@ async def set_opacity(
 ) -> dict[str, Any]:
     """Change isolated-layer opacity on the running compositor."""
     channel = state.channel(name, resolve_media=False)
+    refuse_composerless(channel)
     config = channel.config
     if body.opacity != config.visualization.opacity:
         data = config.model_dump(mode="json")
@@ -376,6 +381,7 @@ async def set_parameters(
 ) -> dict[str, Any]:
     """Tune one plugin, recreating only the child when it is active."""
     channel = state.channel(name, resolve_media=False)
+    refuse_composerless(channel)
     config = channel.config
     registry = plugin_registry.load_registry(state.workspace.plugins_dir)
     manifest = registry.get(body.plugin)
@@ -448,6 +454,7 @@ async def set_parameters(
 
 @router.post("/channels/{name}/preset", status_code=202)
 async def post_preset(name: str, body: PresetBody, state: AppState = Authed) -> dict[str, Any]:
+    refuse_composerless(state.channel(name, resolve_media=False))
     application = await apply_preset_to_channel(state, name, body.preset)
     return {
         "accepted": True,
@@ -464,6 +471,7 @@ async def set_color(
 ) -> dict[str, Any]:
     _cancel_color_mode_task(state, name)
     channel = state.channel(name, resolve_media=False)
+    refuse_composerless(channel)
     previous_color = channel.config.color
     was_manual = previous_color.mode is ColorMode.MANUAL
     current: preset_registry.ColorTargets | None = None

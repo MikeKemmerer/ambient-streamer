@@ -101,12 +101,12 @@ starter effects ship in `common/soundboard/`; regenerate them with `make soundbo
 playback is deliberately armed: select a pad, optionally preview it locally, check **Arm stream
 playback**, then submit. Arming resets after every attempt.
 
-Register the channel's Icecast mount and give it a fallback file. Adding a mount is a SIGHUP,
-never a restart — restarting Icecast would take every running channel's audio input with it:
+Register the channel's Icecast mount (starting it from the UI or API does this for you). Adding
+a mount is a SIGHUP, never a restart — restarting Icecast would take every running channel's
+audio input with it:
 
 ```bash
 echo lofi >> channels/mounts.list
-scripts/install.sh                        # encodes common/fallback/lofi.mp3
 docker kill -s HUP ambient-icecast
 ```
 
@@ -131,7 +131,7 @@ MediaMTX spawns the YouTube publisher when the channel's program path goes ready
 
 ### Delivery targets
 
-A channel delivers to any combination of three targets, set with
+A channel delivers to any combination of four targets, set with
 `CHANNEL_DELIVERY` or `PUT /api/channels/<ch>/delivery {"targets": [...]}`:
 
 | Target | Served at | What it is |
@@ -139,8 +139,13 @@ A channel delivers to any combination of three targets, set with
 | `youtube` | — | the public broadcast |
 | `video` | `/<ch>/video/index.m3u8` | internal HLS, full size, LAN only |
 | `audio` | `/<ch>/audio/index.m3u8` | internal HLS, audio only, no video encode |
+| `mp3` | `/listen/<mount>.mp3` | Liquidsoap's MP3 mount, straight from Icecast |
 
-The operator preview at `/<ch>/preview/index.m3u8` is always published and is
+`mp3` on its own runs only the Liquidsoap container — no compositor, preview, slides or
+visuals, and about a tenth of the CPU. It needs no stream key. Beside any other target it changes
+nothing, since the MP3 mount is always there while the channel is on air.
+
+The operator preview at `/<ch>/preview/index.m3u8` is published whenever the compositor runs and is
 not a target. The UI lists the URL of every feed a channel actually publishes.
 
 ### Finding the stations

@@ -280,6 +280,41 @@ const db = new Map([
   },
   ['channels/deepspace/audio/drift.mp3'],
   ['channels/deepspace/images/nebula.jpg'])],
+
+  // MP3 only: Liquidsoap alone, so no encoder, relay leg, slides or visuals.
+  ['radio', channel('radio', {
+    state: 'running',
+    uptime_seconds: 512340,
+    current_track: 'channels/radio/audio/night-drive.mp3',
+    next_track: 'common/audio/rain-loop.mp3',
+    current_slide: null,
+    visualization: 'showfreqs-bars',
+    visualization_enabled: true,
+    encoder: 'libx264',
+    encoder_requested: 'libx264',
+    fps: 0,
+    speed: 0,
+    bitrate_kbps: 0,
+    cpu_cores: 0.1,
+    liquidsoap_buffer: 'ok',
+    rtmp: 'local-only',
+    hls: 'none',
+    health: 'healthy',
+  }, {
+    version: 1,
+    name: 'radio',
+    genre: 'late-night radio',
+    resolution: '720p',
+    audio: { tracks: [], shuffle: true, crossfade_seconds: 4.0 },
+    images: { slides: [], order: 'sequential', hold_seconds: 20.0, fade_seconds: 2.0 },
+    visualization: { enabled: true, visible: true, opacity: 0.65, active: 'showfreqs-bars' },
+    color: { mode: 'automatic', manual: { accent: '#4FC3F7', tint: '#101820' }, transition_seconds: 2.0 },
+    preset: null,
+    bumpers: { enabled: false, mode: 'tracks', every_tracks: 4, every_minutes: 20, sources: [] },
+    schedule: { timezone: 'UTC', rules: [] },
+  },
+  ['channels/radio/audio/night-drive.mp3', 'common/audio/rain-loop.mp3'],
+  [])],
 ]);
 
 // lofi curates its tracks by hand but leaves its slides in folder mode, so both
@@ -294,6 +329,7 @@ for (const entry of db.values()) entry.delivery.encoder = entry.status.encoder_r
 db.get('lofi').delivery.stream_key = 'seeded-key-lofi';
 db.get('chant').delivery.stream_key = 'seeded-key-chant';
 db.get('chant').delivery.fps = 30;
+db.get('radio').delivery.targets = ['mp3'];
 
 // --------------------------------------------------------------------------
 // Plex fixtures. Fictional people and playlists only.
@@ -494,7 +530,7 @@ function localRendition(entry) {
 /** Only the feeds a channel actually publishes, matching the real endpoint. */
 function feedsOf(entry, name) {
   const url = (rendition) => `http://${location.hostname}:8888/${name}/${rendition}/index.m3u8`;
-  const feeds = [
+  const feeds = isMp3Only(entry) ? [] : [
     { rendition: 'preview', label: 'operator preview', detail: '640x360@15', url: url('preview') },
   ];
   if (entry.delivery.targets.includes('video')) {
@@ -509,6 +545,11 @@ function feedsOf(entry, name) {
       detail: 'aac 44.1 kHz', url: url('audio'),
     });
   }
+  // Liquidsoap's Icecast mount through the directory front door, whatever else is on.
+  feeds.push({
+    rendition: 'mp3', label: 'MP3 stream',
+    detail: 'mp3 256 kbps 44.1 kHz', url: `http://${location.hostname}:8888/listen/${name}.mp3`,
+  });
   return feeds;
 }
 
@@ -519,7 +560,12 @@ const PREVIEW_CORES = 0.2;
 const DEFAULT_VISUALIZER_CORES_720P30 = 0.28;
 const RES_SCALE = { '480p': 0.6, '720p': 1.0, '1080p': 1.9, '1440p': 3.4, '2160p': 7.6 };
 
+function isMp3Only(entry) {
+  return entry.delivery.targets.every((target) => target === 'mp3');
+}
+
 function projectedCores(entry) {
+  if (isMp3Only(entry)) return 0.1;
   const viz = entry.config.visualization || {};
   const scale = RES_SCALE[entry.config.resolution] || 1.0;
   let cores = PIPELINE_CORES_720P30 * scale + PREVIEW_CORES;
@@ -598,6 +644,11 @@ setInterval(() => {
     const s = entry.status;
     if (s.state !== 'running' && s.state !== 'degraded') continue;
     s.uptime_seconds += 1;
+    if (isMp3Only(entry)) {
+      s.cpu_cores = Number(jitter(0.1, 0.02).toFixed(2));
+      emit('channel.progress', { channel: name, cpu_cores: s.cpu_cores, uptime_seconds: s.uptime_seconds });
+      continue;
+    }
     s.speed = Number(jitter(s.state === 'degraded' ? 0.94 : 0.999, 0.012).toFixed(3));
     s.fps = Number(jitter(s.state === 'degraded' ? 27.4 : 30.0, 0.5).toFixed(1));
     s.bitrate_kbps = Math.round(jitter(s.state === 'degraded' ? 2640 : 3010, 120));
@@ -723,6 +774,8 @@ function summary(entry) {
     // An internal channel has no YouTube leg, so "disconnected" would read as
     // a fault rather than as the configuration.
     rtmp: targets.includes('youtube') ? entry.status.rtmp : 'local-only',
+    composer: !isMp3Only(entry),
+    ...(isMp3Only(entry) ? { hls: 'none', fps: 0, speed: 0, bitrate_kbps: 0 } : {}),
   };
 }
 
@@ -1211,6 +1264,13 @@ async function route(url, init) {
     return json({ slides: entry.images }, 202);
   }
 
+  // The real control plane refuses these for an MP3-only channel: it has no compositor.
+  if ((method === 'PUT' || (method === 'POST' && tail === 'preset')) && isMp3Only(entry)
+      && (tail.startsWith('visualization') || tail === 'color' || tail === 'hot-set' || tail === 'preset')) {
+    return fail(409, 'no_compositor',
+      `${name} delivers MP3 only, so it has no compositor; add youtube, video or audio delivery to use visuals`);
+  }
+
   if (tail === 'visualization') {
     const active = body && body.active;
     const installed = PLUGINS.some((p) => p.name === active);
@@ -1401,7 +1461,7 @@ async function route(url, init) {
     }
 
     if (b.targets !== undefined && b.targets !== null) {
-      const order = ['youtube', 'video', 'audio'];
+      const order = ['youtube', 'video', 'audio', 'mp3'];
       const chosen = order.filter((t) => b.targets.includes(t));
       if (!chosen.length) {
         return fail(400, 'invalid_targets', 'targets must name at least one delivery target.');

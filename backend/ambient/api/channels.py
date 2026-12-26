@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +51,7 @@ from .deps import (
     run_action,
     save_channel_config,
 )
+from .directory import MP3_MOUNT
 from .plex import PlexSourceBody, refuse_managed_tracks, resolve_body
 
 router = APIRouter(prefix="/api/channels", tags=["channels"])
@@ -159,6 +161,22 @@ def _relay_state_from(
     return rtmp, hls
 
 
+def _uptime(started_at: str | None) -> float:
+    """Seconds since Docker's StartedAt, which carries nanoseconds and a Z."""
+    if not started_at:
+        return 0.0
+    try:
+        stamp = started_at.replace("Z", "+00:00")
+        head, dot, tail = stamp.partition(".")
+        if dot:
+            digits = "".join(ch for ch in tail if ch.isdigit())
+            stamp = f"{head}.{digits[:6]}{tail[len(digits):]}"
+        started = datetime.fromisoformat(stamp)
+    except ValueError:
+        return 0.0
+    return round(max(0.0, (datetime.now(timezone.utc) - started).total_seconds()), 1)
+
+
 async def channel_status(
     state: AppState,
     channel: ResolvedChannel,
@@ -170,8 +188,17 @@ async def channel_status(
     containers = await state.supervisor.containers(name)
     visualizer = await state.supervisor.visualizer_status(name)
     verdict: Verdict | None = state.watchdog.latest.get(name)
+    composer = channel.needs_composer
+    uptime = 0.0
 
-    if containers.composer.running:
+    if not composer:
+        # MP3-only: Liquidsoap is the whole channel, and nothing writes progress.
+        sample = None
+        on_air = containers.liquidsoap.running
+        health = Health.HEALTHY if on_air else Health.DISCONNECTED
+        run_state = containers.state
+        uptime = _uptime(containers.liquidsoap.started_at) if on_air else 0.0
+    elif containers.composer.running:
         sample = verdict.sample if verdict else None
         if sample is None:
             sample = parse_progress(await state.supervisor.read_run_file(name, "progress"))
@@ -184,20 +211,28 @@ async def channel_status(
 
     readiness = (
         await state.supervisor.visualizer_readiness(name)
-        if containers.composer.running and channel.visualization_enabled
+        if composer and containers.composer.running and channel.visualization_enabled
         else None
     )
 
-    now = (
-        parse_now_json(await state.supervisor.read_run_file(name, "now.json"))
-        if detail
-        else {}
-    )
+    if not detail:
+        now: dict[str, Any] = {}
+    elif composer:
+        now = parse_now_json(await state.supervisor.read_run_file(name, "now.json"))
+    elif containers.liquidsoap.running:
+        try:
+            now = await asyncio.to_thread(
+                liqctl.now_playing, liqctl.liquidsoap_host(name), name
+            )
+        except liqctl.LiquidsoapError:
+            now = {}
+    else:
+        now = {}
 
     body: dict[str, Any] = {
         "name": name,
         "state": run_state.value,
-        "uptime_seconds": round(sample.out_time_seconds, 1) if sample else 0.0,
+        "uptime_seconds": round(sample.out_time_seconds, 1) if sample else uptime,
         "current_track": _pick(now, "current_track", "track"),
         "next_track": _pick(now, "next_track"),
         "current_slide": _pick(now, "current_slide", "slide"),
@@ -209,7 +244,7 @@ async def channel_status(
         "visualizer_state": (
             visualizer.status
             if visualizer.exists
-            else ("absent" if channel.visualization_enabled else "disabled")
+            else ("absent" if channel.visualization_enabled and composer else "disabled")
         ),
         "visualizer_ready": bool(
             readiness
@@ -229,6 +264,8 @@ async def channel_status(
         # would read as a fault rather than as the configuration.
         "delivery": [t.value for t in channel.delivery],
         "youtube": channel.publish_youtube,
+        # False for MP3-only: no compositor, so no preview, visuals or color.
+        "composer": composer,
         "local": f"{channel.local_width}x{channel.local_height}@{channel.local_fps}",
         # Never a bare default: claiming "disconnected" for a channel nobody
         # asked the relay about reads as the YouTube leg being down.
@@ -236,7 +273,14 @@ async def channel_status(
         "hls": "unknown",
         "health": health.value,
     }
-    if detail:
+    if not composer:
+        # Nothing publishes to the relay, so there is nothing to ask it about.
+        body["rtmp"], body["hls"] = "local-only", "none"
+        if detail:
+            body["warnings"] = channel.warnings
+            body["fault"] = verdict.fault if verdict else None
+            body["fault_detail"] = verdict.detail if verdict else ""
+    elif detail:
         body["rtmp"], body["hls"] = await _relay_state(
             state, name, youtube=channel.publish_youtube
         )
@@ -323,14 +367,16 @@ def _feeds(state: AppState, channel, request: Request) -> list[dict[str, Any]]:
     Only the ones being published: a URL for a feed that was never started is a
     support call, not a convenience.
     """
-    feeds = [
-        {
-            "rendition": "preview",
-            "label": "operator preview",
-            "detail": "640x360@15",
-            "url": _feed_url(state, channel.name, "preview", request),
-        }
-    ]
+    feeds: list[dict[str, Any]] = []
+    if channel.needs_composer:
+        feeds.append(
+            {
+                "rendition": "preview",
+                "label": "operator preview",
+                "detail": "640x360@15",
+                "url": _feed_url(state, channel.name, "preview", request),
+            }
+        )
     if channel.publish_video:
         feeds.append(
             {
@@ -347,6 +393,20 @@ def _feeds(state: AppState, channel, request: Request) -> list[dict[str, Any]]:
                 "label": "internal audio only",
                 "detail": "aac 44.1 kHz",
                 "url": _feed_url(state, channel.name, "audio", request),
+            }
+        )
+    # Liquidsoap's own Icecast mount, through the directory front door: on air
+    # whenever Liquidsoap is, whatever else the channel delivers.
+    mount = channel.env.mount.lstrip("/")
+    if MP3_MOUNT.fullmatch(mount):
+        port = state.workspace.env.hls_publish
+        host = request.url.hostname or "127.0.0.1"
+        feeds.append(
+            {
+                "rendition": "mp3",
+                "label": "MP3 stream",
+                "detail": "mp3 256 kbps 44.1 kHz",
+                "url": f"http://{host}:{port}/listen/{mount}.mp3" if port else None,
             }
         )
     return feeds
@@ -610,10 +670,12 @@ async def play_track(name: str, body: PlayBody, state: AppState = Authed) -> dic
 
 @router.post("/{name}/restart", status_code=202)
 async def restart_channel(name: str, state: AppState = Authed) -> dict[str, Any]:
-    state.channel(name)
+    channel = state.channel(name)
     recompile(state, name)
     asyncio.create_task(run_action(state, name, state.supervisor.restart(name), "restart"))
-    return {"accepted": True, "channel": name, "action": "restart", "mode": "make-before-break"}
+    # An MP3-only channel has no composer to hand over; Liquidsoap is recreated.
+    mode = "make-before-break" if channel.needs_composer else "recreate"
+    return {"accepted": True, "channel": name, "action": "restart", "mode": mode}
 
 
 @router.put("/{name}/resolution", status_code=202)
@@ -686,7 +748,11 @@ async def set_delivery(
     live broadcast would move it mid-flight.
     """
     channel = state.channel(name, resolve_media=False)
-    if (await state.supervisor.containers(name)).composer.running:
+    containers = await state.supervisor.containers(name)
+    # An MP3-only channel is live whenever its Liquidsoap is.
+    if containers.composer.running or (
+        not containers.composer_required and containers.liquidsoap.running
+    ):
         raise ApiError(
             409,
             "channel_running",

@@ -137,11 +137,13 @@ Three global containers serve every channel:
 Only the backend publishes a host port. RTMP 1935, HLS 8888, Icecast 8081 and the MediaMTX API
 9997 stay on the internal `ambient` Docker network by design.
 
-The fallback MP3s the installer encoded are **256 kbps / 44.1 kHz / stereo**, and those three
-values are fixed by [`contracts/audio-transport.md`](contracts/audio-transport.md) — Icecast
-splices a fallback into an already-open HTTP connection, so a different rate or channel count is
-a format change mid-demux. `scripts/make-fallback.sh <channel> [source.wav]` encodes one by
-hand, verifying the result with `ffprobe`.
+The fallback MP3 the installer encoded (`common/fallback/default.mp3`) is **256 kbps / 44.1 kHz /
+stereo**, and those three values are fixed by
+[`contracts/audio-transport.md`](contracts/audio-transport.md) — Icecast splices a fallback into
+an already-open HTTP connection, so a different rate or channel count is a format change
+mid-demux. Channels fall back to their live `/<channel>-silence` mount first; the file is used only
+while the `silence` service is down. Per-channel `common/fallback/<channel>.mp3` files are no
+longer used.
 
 Prove the audio transport before adding a channel. This brings the stack up, shows Icecast
 serving a fallback mount with no source connected, and **always tears itself down again**:
@@ -241,19 +243,20 @@ That file is `chmod 600` and gitignored. The key is read only by the MediaMTX re
 the channel's path goes ready, and reaches FFmpeg through a preloaded argv shim so it never
 appears in `ps`, in `docker inspect`, or in a log line. No composer container is given it.
 
-## 7. Register the channel's Icecast mount and fallback
+## 7. Register the channel's Icecast mount
 
-Icecast needs a `<mount>` block per channel and its own fallback file.
+Icecast needs a `<mount>` block per channel. Every channel falls back to its own live
+`/<channel>-silence` mount (the `silence` service), and that falls back to
+`common/fallback/default.mp3` only if the silence service is down.
 
 Starting a channel through the backend (`POST /api/channels/{name}/start`, the UI, or the
-watchdog) appends it to `channels/mounts.list` if it is missing and SIGHUPs Icecast. Do it by
-hand only when starting outside the backend. The fallback MP3 is encoded for you by a plain
-re-run of the installer, which walks every channel directory that has a `.env`.
+watchdog) appends it to `channels/mounts.list` if it is missing, SIGHUPs Icecast and restarts
+`ambient-silence`. Do it by hand only when starting outside the backend:
 
 ```bash
 echo lofi >> channels/mounts.list
-scripts/install.sh                     # encodes common/fallback/lofi.mp3
 docker kill -s HUP ambient-icecast
+docker restart ambient-silence
 ```
 
 `SIGHUP` re-renders the config and reloads Icecast in place. **Never restart Icecast** — that
@@ -265,10 +268,9 @@ Check it took:
 docker logs --tail 5 ambient-icecast
 ```
 
-Look for `rendered /run/icecast/icecast.xml with N channel mounts`.
+Look for `SIGHUP — re-rendering config` with no `re-render failed` after it.
 
-Missing the per-channel fallback is survivable: the entrypoint falls back to `default.mp3` and
-logs a warning. Missing the `mounts.list` line is not — the mount has no fallback, so a
+Missing the `mounts.list` line is not survivable — the mount has no fallback, so a
 Liquidsoap restart stalls the compositor until the watchdog restarts it.
 
 ## 8. Compile and start

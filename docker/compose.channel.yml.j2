@@ -17,6 +17,7 @@
     channel_dir    absolute host path of channels/<name>
     log_dir        absolute host path of the channel's log directory
     encoder        libx264 | h264_nvenc | h264_qsv
+    composer       on | off; off for an MP3-only channel, which runs Liquidsoap alone
 -#}
 # GENERATED — do not edit. Source: docker/compose.channel.yml.j2
 # Channel: {{ channel }}
@@ -25,6 +26,8 @@
 # fallback mount absorbs it. The visualizer is also restartable and feeds one
 # capped raw-video layer through the compositor's framekeeper. The compositor
 # must NOT restart — its filtergraph is fixed at launch.
+#
+# An MP3-only channel renders Liquidsoap alone; listeners take its Icecast mount.
 
 name: ambient-{{ channel }}
 
@@ -78,6 +81,7 @@ services:
         limits:
           cpus: "${LIQUIDSOAP_CPU_LIMIT:-0.5}"
           memory: ${LIQUIDSOAP_MEMORY_LIMIT:-512m}
+{%- if composer | default('on') == 'on' %}
 
   # ---------------------------------------------------------------------------
   # Restartable visualization child. One plugin at a time renders from the
@@ -249,6 +253,7 @@ services:
     depends_on:
       {{ channel }}-liquidsoap:
         condition: service_started
+{%- endif %}
 
 networks:
   ambient:

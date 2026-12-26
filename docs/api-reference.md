@@ -408,8 +408,8 @@ Creates `audio/`, `images/`, `bumpers/` and `profiles/`, plus `config.yaml` and 
 | `mount` equals `fallback_mount`, or is not a valid Icecast mount | `400 invalid_mount` |
 
 > Starting the channel (`POST /api/channels/{name}/start`) appends its mount to
-> `channels/mounts.list` if missing and SIGHUPs Icecast, so the mount gets a fallback. The
-> per-channel fallback MP3 is still not generated; until it is, Icecast uses `default.mp3`.
+> `channels/mounts.list` if missing, SIGHUPs Icecast and restarts `ambient-silence`, so the
+> mount falls back to its own live `/<mount>-silence` mount.
 > See [quickstart.md §7](quickstart.md#7-register-the-channels-icecast-mount-and-fallback).
 
 ### `PATCH /api/channels/{name}`
@@ -887,8 +887,7 @@ curl -sS -X POST "$API/api/channels" \
   -d '{"name":"lofi","genre":"ambient","mount":"/lofi","fallback_mount":"/lofi-fallback",
        "stream_key":"xxxx-xxxx-xxxx-xxxx-xxxx"}'
 
-# Optional: a per-channel fallback (start registers the mount and SIGHUPs Icecast itself)
-scripts/make-fallback.sh lofi
+# Starting the channel registers its Icecast mount and SIGHUPs Icecast itself.
 
 cp ~/music/*.mp3 channels/lofi/audio/
 cp ~/pictures/*.jpg channels/lofi/images/

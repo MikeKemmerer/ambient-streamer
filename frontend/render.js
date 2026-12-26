@@ -126,12 +126,23 @@ export function channelTone(ch) {
   // to red; degraded on its own stays amber so the two levels stay distinguishable.
   if (ch.state === 'running' || ch.state === 'degraded') {
     tones.push(healthTone(ch.health));
-    tones.push(metricTone('speed', ch.speed));
-    tones.push(metricTone('rtmp', ch.rtmp));
-    tones.push(metricTone('hls', ch.hls));
+    // An MP3-only channel has no encoder or relay leg to fall behind on.
+    if (!mp3Only(ch)) {
+      tones.push(metricTone('speed', ch.speed));
+      tones.push(metricTone('rtmp', ch.rtmp));
+      tones.push(metricTone('hls', ch.hls));
+    }
     tones.push(metricTone('buffer', ch.liquidsoap_buffer));
   }
   return worstTone(...tones);
+}
+
+/** A channel that delivers MP3 alone runs Liquidsoap only: no compositor, no preview. */
+export function mp3Only(ch) {
+  if (!ch) return false;
+  const targets = Array.isArray(ch.delivery) ? ch.delivery : [];
+  if (targets.length) return targets.every((target) => target === 'mp3');
+  return ch.composer === false;
 }
 
 export function metricTone(kind, value) {
@@ -197,6 +208,10 @@ export function buildCard(name, handlers) {
   ]);
 
   const metrics = el('div', { class: 'card-metrics' });
+  const audioLine = el('div', { class: 'card-line', hidden: true }, [
+    el('span', { class: 'glyph', text: '\u25A3' }),
+    el('span', { class: 'val', text: 'MP3 only \u2014 audio, no preview' }),
+  ]);
 
   const btnStart = el('button', { type: 'button', text: 'Start', onclick: stop(handlers.onStart) });
   const btnStop = el('button', { type: 'button', text: 'Stop', onclick: stop(handlers.onStop) });
@@ -206,6 +221,7 @@ export function buildCard(name, handlers) {
     el('div', { class: 'card-top' }, [dot, nameEl, stateChip, healthChip, uptime]),
     trackLine,
     lookLine,
+    audioLine,
     metrics,
     el('div', { class: 'card-actions' }, [btnStart, btnStop, btnRestart]),
   ]);
@@ -244,20 +260,30 @@ export function buildCard(name, handlers) {
     vizVal.title = vizOff && ch.visualization
       ? `no visualization; ${ch.visualization} stays selected for when it is switched back on`
       : '';
+    const audioOnly = mp3Only(ch);
+    lookLine.hidden = audioOnly;
+    audioLine.hidden = !audioOnly;
 
     const substituted = Boolean(ch.encoder_requested && ch.encoder && ch.encoder_requested !== ch.encoder);
     clear(metrics);
-    metrics.append(
-      chip('enc', substituted ? `${ch.encoder} \u2190 ${ch.encoder_requested}` : ch.encoder || DASH,
-        substituted ? 'warn' : 'idle'),
-      chip('fps', fmtNum(ch.fps, 1)),
-      chip('speed', fmtNum(ch.speed, 3, 'x'), metricTone('speed', ch.speed)),
-      chip('kb/s', typeof ch.bitrate_kbps === 'number' ? String(Math.round(ch.bitrate_kbps)) : DASH),
-      chip('cores', fmtNum(ch.cpu_cores, 2)),
-      chip('rtmp', ch.rtmp || DASH, metricTone('rtmp', ch.rtmp)),
-      chip('hls', ch.hls || DASH, metricTone('hls', ch.hls)),
-      chip('buf', ch.liquidsoap_buffer || DASH, metricTone('buffer', ch.liquidsoap_buffer)),
-    );
+    if (audioOnly) {
+      metrics.append(
+        chip('cores', fmtNum(ch.cpu_cores, 2)),
+        chip('buf', ch.liquidsoap_buffer || DASH, metricTone('buffer', ch.liquidsoap_buffer)),
+      );
+    } else {
+      metrics.append(
+        chip('enc', substituted ? `${ch.encoder} \u2190 ${ch.encoder_requested}` : ch.encoder || DASH,
+          substituted ? 'warn' : 'idle'),
+        chip('fps', fmtNum(ch.fps, 1)),
+        chip('speed', fmtNum(ch.speed, 3, 'x'), metricTone('speed', ch.speed)),
+        chip('kb/s', typeof ch.bitrate_kbps === 'number' ? String(Math.round(ch.bitrate_kbps)) : DASH),
+        chip('cores', fmtNum(ch.cpu_cores, 2)),
+        chip('rtmp', ch.rtmp || DASH, metricTone('rtmp', ch.rtmp)),
+        chip('hls', ch.hls || DASH, metricTone('hls', ch.hls)),
+        chip('buf', ch.liquidsoap_buffer || DASH, metricTone('buffer', ch.liquidsoap_buffer)),
+      );
+    }
 
     const stopped = ch.state === 'stopped' || ch.state === 'failed' || !ch.state;
     btnStart.disabled = !stopped;

@@ -5,7 +5,7 @@ import {
   switchVisualization,
 } from '../data/actions.js';
 import {
-  chanData, channelIsRunning, config, isListDirty, listDiff, listRevert, listUndo, loadSelection, numberOr, setSlidesForm,
+  chanData, channelIsRunning, config, isListDirty, isMp3Only, listDiff, listRevert, listUndo, loadSelection, numberOr, setSlidesForm,
   slidesFormDirty, slidesFormOf, state, vizEnabled,
 } from '../data/store.js';
 import {
@@ -166,7 +166,14 @@ export function mountVisuals(host, ctx) {
       }
     },
   });
-  host.append(el('div', { class: 'segbar' }, [seg]), body, bar);
+  const audioOnlyNote = callout(
+    'MP3 only: this channel runs no compositor, so nothing here is on air. The visualizer, color and presets '
+      + 'are refused until another delivery target is added; slide edits are kept for then.',
+    'info', 'info',
+  );
+  const paintAudioOnly = () => { audioOnlyNote.hidden = !isMp3Only(name); };
+  paintAudioOnly();
+  host.append(el('div', { class: 'segbar' }, [seg]), audioOnlyNote, body, bar);
 
   // --- slides --------------------------------------------------------------
   const editor = orderedList({ name, kind: 'slides', ui, noun: 'image' });
@@ -405,6 +412,7 @@ export function mountVisuals(host, ctx) {
       if (topics.has('media')) picker.refresh();
       if (topics.has('uploads')) upload.refresh();
       if (topics.has('detail') || topics.has('viz') || topics.has('plugins') || topics.has('presets')) {
+        paintAudioOnly();
         viz.refresh();
         look.refresh();
         settings.refresh();

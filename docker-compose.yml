@@ -34,7 +34,8 @@ services:
       ICECAST_RELAY_PASSWORD: ${ICECAST_RELAY_PASSWORD:?set in .env — openssl rand -hex 16}
       ICECAST_PORT: ${AMBIENT_ICECAST_PORT:-8081}
       ICECAST_ADMIN_USER: ${ICECAST_ADMIN_USER:-admin}
-      ICECAST_MAX_SOURCES: ${ICECAST_MAX_SOURCES:-16}
+      # Two per channel: its Liquidsoap and its live -silence fallback.
+      ICECAST_MAX_SOURCES: ${ICECAST_MAX_SOURCES:-32}
       # Rendered config lives on tmpfs so the container needs no writable /etc.
       ICECAST_CONFIG: /run/icecast/icecast.xml
       TZ: ${TZ:-UTC}
@@ -61,6 +62,50 @@ services:
         max-file: "5"
     networks: [ambient]
     # No ports. The compositor reaches this at http://icecast:8081/<mount>.
+
+  # ---------------------------------------------------------------------------
+  # Live silence on /<mount>-silence for every channel in mounts.list — the
+  # fallback each channel mount uses.
+  #
+  # Live, not a file: Icecast 2.4.4 sends a fallback FILE at ~2.5x realtime,
+  # which runs a compositor's audio ahead of its video until the watchdog
+  # restarts it. Per channel, never shared — see icecast-entrypoint.sh. ~1% of a
+  # core per channel. Reads mounts.list at start; the backend restarts it when a
+  # channel is added. If it is down, Icecast falls through to default.mp3.
+  # ---------------------------------------------------------------------------
+  silence:
+    image: ${AMBIENT_LIQUIDSOAP_IMAGE:-ambient-liquidsoap:dev}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.liquidsoap
+    container_name: ambient-silence
+    restart: unless-stopped
+    command: ["liquidsoap", "/opt/ambient/silence.liq"]
+    environment:
+      ICECAST_HOST: icecast
+      ICECAST_PORT: ${AMBIENT_ICECAST_PORT:-8081}
+      ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD:?set in .env — openssl rand -hex 16}
+      ICECAST_MOUNTS_LIST: /etc/ambient/channels/mounts.list
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./liquidsoap:/opt/ambient:ro
+      - ${AMBIENT_DATA_DIR:-./channels}:/etc/ambient/channels:ro
+    tmpfs:
+      - /run/ambient:mode=0755,size=1m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256m
+    networks: [ambient]
+    depends_on: [icecast]
 
   # ---------------------------------------------------------------------------
   # MediaMTX — RTMP relay to YouTube plus the low-resolution HLS preview.

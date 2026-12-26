@@ -151,6 +151,16 @@ class ChannelHealth:
             ),
         )
 
+    def observe_liquidsoap_exit(self, exit_code: int | None) -> Verdict:
+        """For an MP3-only channel, where Liquidsoap is the whole channel."""
+        self.reset()
+        return Verdict(
+            ChannelState.FAILED,
+            Health.DISCONNECTED,
+            fault="liquidsoap_exit",
+            detail=f"liquidsoap exited rc={exit_code}; the MP3 mount has no source",
+        )
+
     def observe(self, now: float, sample: ProgressSample | None) -> Verdict:
         if self.running_since is None:
             self.running_since = now
@@ -288,7 +298,17 @@ class Watchdog:
         containers = await self.supervisor.containers(name)
         composer = containers.composer
 
-        if not composer.exists:
+        if not getattr(containers, "composer_required", True):
+            # MP3-only: no composer and no progress file; Liquidsoap is the channel.
+            liquidsoap = containers.liquidsoap
+            if not liquidsoap.exists:
+                verdict = watch.health.observe_stopped()
+            elif not liquidsoap.running:
+                verdict = watch.health.observe_liquidsoap_exit(liquidsoap.exit_code)
+            else:
+                watch.health.reset()
+                verdict = Verdict(ChannelState.RUNNING, Health.HEALTHY)
+        elif not composer.exists:
             verdict = watch.health.observe_stopped()
         elif not composer.running:
             verdict = watch.health.observe_exit(composer.exit_code)

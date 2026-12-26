@@ -62,6 +62,36 @@ def test_a_configured_but_idle_channel_is_not_listed(api, relay) -> None:
     assert client.get("/directory.json", headers=AUTH).json()["stations"] == []
 
 
+def _mp3_only(state) -> None:
+    from tests.test_internal_channel import _set_env
+
+    _set_env(state.workspace.root / "channels" / "lofi", CHANNEL_DELIVERY="mp3")
+
+
+def test_an_mp3_only_station_on_air_is_listed_with_its_mp3_feed(api, relay) -> None:
+    """It never touches the relay, so the watchdog's verdict says it is on air."""
+    from ambient.models import ChannelState, Health
+    from ambient.watchdog import Verdict
+
+    client, state = api
+    _mp3_only(state)
+    state.watchdog.latest["lofi"] = Verdict(ChannelState.RUNNING, Health.HEALTHY)
+
+    body = client.get("/directory.json", headers=AUTH).json()
+
+    assert [s["name"] for s in body["stations"]] == ["lofi"]
+    assert body["stations"][0]["feeds"] == [
+        {"kind": "mp3", "url": "http://testserver/listen/lofi.mp3"}
+    ]
+
+
+def test_a_stopped_mp3_only_station_is_not_listed(api, relay) -> None:
+    client, state = api
+    _mp3_only(state)
+
+    assert client.get("/directory.json", headers=AUTH).json()["stations"] == []
+
+
 def test_the_program_feed_is_never_listed(api, relay) -> None:
     """It is the YouTube feed and the one path the publisher hook reads."""
     client, _state = api

@@ -24,17 +24,27 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Awaitable, Callable, Iterator, Sequence
 
 import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateError
 
-from .config import ConfigError, ResolvedChannel, Workspace, channel_directory, load_channel
+from .config import (
+    ConfigError,
+    ResolvedChannel,
+    Workspace,
+    channel_directory,
+    composer_required as env_needs_composer,
+    load_channel,
+    parse_env_file,
+)
 from .events import CHANNEL_STATUS, EventHub
 from .ffmpeg_cmd import ProbeResult, docker_probe_argv, probe_failure_detail
 from .media import atomic_write_lines
@@ -83,6 +93,8 @@ ZMQ_ENDPOINT = "tcp://127.0.0.1:5555"
 # Icecast's mount registry; docker/icecast-entrypoint.sh re-renders it on SIGHUP.
 MOUNTS_LIST = "mounts.list"
 ICECAST_CONTAINER = "ambient-icecast"
+# Streams /<mount>-silence for every listed mount; reads mounts.list at start.
+SILENCE_CONTAINER = "ambient-silence"
 
 # Runs inside the composer, which ships python3-zmq. Both arguments arrive as
 # argv, never through a shell.
@@ -126,6 +138,8 @@ def compose_context(workspace: Workspace, channel: ResolvedChannel) -> dict[str,
         # Per-channel, because both containers mount it at /var/log/ambient.
         "log_dir": str(workspace.log_dir / channel.name),
         "encoder": channel.encoder.value,
+        # Off renders Liquidsoap alone: an MP3-only channel has no compositor.
+        "composer": "on" if channel.needs_composer else "off",
         # channel.liq reads CROSSFADE_SECONDS; without this the value resolved
         # from config.yaml never reaches it and the script default silently wins.
         "crossfade_seconds": str(channel.crossfade_seconds),
@@ -301,9 +315,15 @@ class ContainerInfo:
 class ChannelContainers:
     composer: ContainerInfo
     liquidsoap: ContainerInfo
+    # False for an MP3-only channel, which is on air when Liquidsoap is.
+    composer_required: bool = True
 
     @property
     def state(self) -> ChannelState:
+        if not self.composer_required:
+            if self.liquidsoap.running:
+                return ChannelState.RUNNING
+            return ChannelState.FAILED if self.liquidsoap.exists else ChannelState.STOPPED
         if self.composer.running:
             return ChannelState.RUNNING
         if self.composer.exists or self.liquidsoap.running:
@@ -530,7 +550,13 @@ class Supervisor:
         return ChannelContainers(
             composer=composer,
             liquidsoap=await self.inspect(self.liquidsoap_container(name)),
+            composer_required=self.composer_required(name),
         )
+
+    def composer_required(self, name: str) -> bool:
+        """Read from `.env` directly: this runs for every channel on every poll."""
+        directory = channel_directory(self.workspace, name)
+        return env_needs_composer(parse_env_file(directory / ".env"))
 
     async def visualizer_status(self, name: str) -> ContainerInfo:
         channel_directory(self.workspace, name)
@@ -658,18 +684,44 @@ class Supervisor:
         entry = mount.lstrip("/")
         path = self.workspace.channels_dir / MOUNTS_LIST
         lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-        if entry in {line.strip().lstrip("/") for line in lines}:
-            return
-        atomic_write_lines(path, [*lines, entry])
-        result = await self.docker_argv(["kill", "-s", "HUP", ICECAST_CONTAINER])
+        if entry not in {line.strip().lstrip("/") for line in lines}:
+            atomic_write_lines(path, [*lines, entry])
+            result = await self.docker_argv(["kill", "-s", "HUP", ICECAST_CONTAINER])
+            if result.returncode != 0:
+                LOG.warning("channel %s: added to %s but could not SIGHUP %s", name,
+                            MOUNTS_LIST, ICECAST_CONTAINER)
+        # The silence service reads the list only at start, and the list may have
+        # been edited by hand or by scripts/new-channel.sh, so compare times.
+        if await self._silence_started_at() < path.stat().st_mtime:
+            result = await self.docker_argv(["restart", SILENCE_CONTAINER])
+            if result.returncode != 0:
+                LOG.warning("channel %s: could not restart %s", name, SILENCE_CONTAINER)
+
+    async def _silence_started_at(self) -> float:
+        """Epoch seconds the silence service started, or 0 if unknown."""
+        result = await self.docker_argv(
+            ["inspect", "-f", "{{.State.StartedAt}}", SILENCE_CONTAINER]
+        )
         if result.returncode != 0:
-            LOG.warning("channel %s: added to %s but could not SIGHUP %s", name, MOUNTS_LIST,
-                        ICECAST_CONTAINER)
+            return 0.0
+        raw = result.stdout.strip()
+        # Docker prints nanoseconds and a Z; fromisoformat on 3.10 takes neither.
+        match = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?Z?$", raw)
+        if not match:
+            return 0.0
+        whole = datetime.strptime(match.group(1), "%Y-%m-%dT%H:%M:%S").replace(
+            tzinfo=timezone.utc
+        )
+        return whole.timestamp() + float(f"0.{match.group(2) or 0}")
 
     async def start(self, name: str) -> CommandResult:
         async with self.lock(name):
             await self._announce(name, ChannelState.STARTING)
             await self.register_mount(name)
+            if not self.composer_required(name):
+                # `--remove-orphans` below only reaches the live project; a
+                # composer left in the replacement slot would keep rendering.
+                await self.compose(name, ["down", "--remove-orphans"], slot_next=True)
             result = (await self.compose(name, ["up", "-d", "--remove-orphans"])).check()
             await self._announce(name, ChannelState.RUNNING)
             return result
@@ -752,7 +804,21 @@ class Supervisor:
         The template pins `container_name`, so the replacement runs as a second
         project with a renamed container. Which slot is live is derived from
         Docker rather than stored, so a backend crash cannot lose track of it.
+
+        An MP3-only channel has no composer to hand over, so its Liquidsoap is
+        recreated in place; Icecast's fallback mount covers the gap.
         """
+        if not self.composer_required(name):
+            async with self.lock(name):
+                await self._announce(name, ChannelState.STARTING, phase="recreate")
+                await self.register_mount(name)
+                await self.compose(name, ["down", "--remove-orphans"], slot_next=True)
+                (await self.compose(
+                    name, ["up", "-d", "--force-recreate", "--remove-orphans"]
+                )).check()
+                await self._announce(name, ChannelState.RUNNING, phase="restarted")
+                container = self.liquidsoap_container(name)
+                return {"outgoing": container, "incoming": container, "took_over": True}
         async with self.lock(name):
             from_next = await self.live_slot(name)
             to_next = not from_next
@@ -884,6 +950,8 @@ class Supervisor:
         if role == "liquidsoap":
             return self.liquidsoap_container(name)
         if role == "composer":
+            if not self.composer_required(name):
+                return ""
             return self.composer_container(name, slot_next=await self.live_slot(name))
         return ""
 
