@@ -141,6 +141,20 @@ def test_get_channel_returns_the_dashboard_fields(api) -> None:
     assert body["state"] in {"running", "starting"}
 
 
+def test_the_channel_list_reports_what_is_playing(api) -> None:
+    # The UIs merge each summary over what they already know; a null here blanked
+    # every card's track on each refresh.
+    client, state = api
+    state.supervisor.runner.states["lofi-composer"] = RUNNING_STATE
+    state.supervisor.runner.files["lofi-composer:/run/ambient/lofi/now.json"] = json.dumps(
+        {"current_track": "rain-loop.mp3", "next_track": "lofi-only.mp3"}
+    )
+
+    channels = client.get("/api/channels", headers=AUTH).json()["channels"]
+    lofi = next(c for c in channels if c["name"] == "lofi")
+    assert (lofi["current_track"], lofi["next_track"]) == ("rain-loop.mp3", "lofi-only.mp3")
+
+
 def test_an_unknown_channel_is_a_404(api) -> None:
     client, _state = api
     response = client.get("/api/channels/nope", headers=AUTH)
