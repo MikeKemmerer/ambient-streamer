@@ -27,7 +27,9 @@ services:
     container_name: ambient-icecast
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
-    entrypoint: ["/usr/local/bin/icecast-entrypoint.sh"]
+    # Through sh so a bind-mounted script works even if a checkout or upgrade
+    # drops its exec bit - that took Icecast down once.
+    entrypoint: ["sh", "/usr/local/bin/icecast-entrypoint.sh"]
     environment:
       ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD:?set in .env — openssl rand -hex 16}
       ICECAST_ADMIN_PASSWORD: ${ICECAST_ADMIN_PASSWORD:?set in .env — openssl rand -hex 16}
