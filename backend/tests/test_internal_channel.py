@@ -365,3 +365,44 @@ def test_delivery_is_refused_while_an_mp3_only_channel_is_on_air(api, docker) ->
         "/api/channels/lofi/delivery", json={"targets": ["video"]}, headers=AUTH
     )
     assert response.status_code == 409
+
+
+def test_uptime_parses_dockers_nanosecond_started_at() -> None:
+    """Docker prints nine fractional digits and a Z; the zone must survive."""
+    from datetime import datetime, timedelta, timezone
+
+    from ambient.api.channels import _uptime
+
+    started = datetime.now(timezone.utc) - timedelta(seconds=90)
+    stamp = started.strftime("%Y-%m-%dT%H:%M:%S.") + f"{started.microsecond:06d}123Z"
+    assert 89 <= _uptime(stamp) <= 95
+
+def test_now_playing_keeps_the_current_track_when_next_is_empty() -> None:
+    """`ambient.next` is "" on the last track of a round; that is an answer."""
+    import socket
+    import threading
+
+    from ambient import liqctl
+
+    replies = {
+        "ambient.current": "/media/channel/audio/a.mp3\r\nEND\r\n",
+        "ambient.next": "\r\nEND\r\n",
+    }
+    server = socket.create_server(("127.0.0.1", 0))
+    port = server.getsockname()[1]
+
+    def serve() -> None:
+        for _ in replies:
+            conn, _ = server.accept()
+            with conn:
+                command = conn.recv(1024).decode().splitlines()[0]
+                conn.sendall((replies[command] + "Bye!\r\n").encode())
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        now = liqctl.now_playing("127.0.0.1", "lofi", port=port)
+    finally:
+        thread.join(timeout=5)
+        server.close()
+    assert now == {"current_track": "channels/lofi/audio/a.mp3", "next_track": None}

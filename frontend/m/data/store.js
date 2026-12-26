@@ -617,7 +617,8 @@ function handleEvent(name, payload) {
     case 'channel.status':
       mergeStatus(channel, data);
       logEvent({
-        tone: channelTone({ state: data.state, health: data.health, speed: data.speed }),
+        // The merged record, so the tone knows an MP3-only channel has no speed.
+        tone: channelTone({ ...state.channels.get(channel), state: data.state, health: data.health, speed: data.speed }),
         channel,
         at: data.at,
         text: `${data.state || '?'}${data.health ? ` / ${data.health}` : ''}`,

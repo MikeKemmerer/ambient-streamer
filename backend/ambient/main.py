@@ -193,18 +193,21 @@ class AppState:
             if isinstance(item, dict) and isinstance(item.get("name"), str)
         }
 
+    def _containers(self, name: str) -> list[str]:
+        return [
+            self.supervisor.liquidsoap_container(name),
+            self.supervisor.composer_container(name),
+            self.supervisor.composer_container(name, slot_next=True),
+            self.supervisor.visualizer_container(name),
+        ]
+
     async def refresh_cpu(self) -> None:
-        containers: list[str] = []
-        for name in self.names():
-            containers.append(self.supervisor.liquidsoap_container(name))
-            containers.append(self.supervisor.composer_container(name))
-            containers.append(self.supervisor.composer_container(name, slot_next=True))
-            containers.append(self.supervisor.visualizer_container(name))
+        containers = [c for name in self.names() for c in self._containers(name)]
         self.cpu = await self.supervisor.cpu_usage(containers)
 
     def channel_cores(self, name: str) -> float:
-        prefix = f"{name}-"
-        return round(sum(v for k, v in self.cpu.items() if k.startswith(prefix)), 3)
+        # Exact names: a prefix would count channel "lofi-2" under "lofi".
+        return round(sum(self.cpu.get(c, 0.0) for c in self._containers(name)), 3)
 
 
 def _in_daemon_thread(func, *args) -> concurrent.futures.Future:
