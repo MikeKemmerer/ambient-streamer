@@ -7,6 +7,7 @@ rather than needing a real stream.
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,8 +16,9 @@ import pytest
 from ambient.config import load_workspace
 from ambient.events import EventHub
 from ambient.models import ChannelState, Health
-from ambient.supervisor import ChannelContainers, ContainerInfo
+from ambient.supervisor import ChannelContainers, ContainerInfo, Supervisor
 from ambient.watchdog import ChannelHealth, Watchdog, parse_progress
+from tests.conftest import EXITED_STATE, RUNNING_STATE, FakeDocker
 
 COMPOSER = ContainerInfo(name="lofi-composer", exists=True, running=True, status="running")
 EXITED_OK = ContainerInfo(
@@ -337,3 +339,59 @@ def test_one_broken_channel_does_not_stop_the_others(repo: Path) -> None:
     watchdog = make_watchdog(repo, runtime)
     verdicts = asyncio.run(watchdog.poll_once(["broken", "lofi"], now=0.0))
     assert "lofi" in verdicts and "broken" not in verdicts
+
+
+# --------------------------------------------------------------------------
+# Global relays: Docker's restart policy can leave them down after a reboot
+# --------------------------------------------------------------------------
+
+
+def relay_watchdog(repo: Path, docker: FakeDocker, events: EventHub | None = None) -> Watchdog:
+    supervisor = Supervisor(workspace=load_workspace(repo), runner=docker)
+    return Watchdog(workspace=load_workspace(repo), supervisor=supervisor, events=events)
+
+
+def test_an_exited_icecast_is_started_and_reported(repo: Path, docker: FakeDocker) -> None:
+    """Measured: after a host reboot `unless-stopped` left Icecast down, and every
+    channel lost its audio while every channel container was running."""
+    hub = EventHub()
+    docker.states.update({"ambient-icecast": EXITED_STATE, "ambient-mediamtx": RUNNING_STATE})
+    watchdog = relay_watchdog(repo, docker, hub)
+
+    async def scenario() -> list[str]:
+        async with hub.subscribe() as subscriber:
+            await watchdog.poll_once([], now=0.0)
+            return [subscriber.queue.get_nowait() for _ in range(subscriber.queue.qsize())]
+
+    frames = asyncio.run(scenario())
+    assert [c for c in docker.calls if c[1:2] == ["start"]] == [
+        ["docker", "start", "ambient-icecast"]
+    ]
+    assert any("relay_started" in frame and "ambient-icecast" in frame for frame in frames)
+
+
+def test_relays_that_are_running_absent_or_restarting_are_left_alone(
+    repo: Path, docker: FakeDocker
+) -> None:
+    docker.states.update({
+        "ambient-icecast": RUNNING_STATE,
+        "ambient-mediamtx": json.dumps({"Running": False, "Status": "restarting"}),
+    })
+    asyncio.run(relay_watchdog(repo, docker).poll_once([], now=0.0))
+    assert not [c for c in docker.calls if c[1:2] == ["start"]]
+
+
+def test_a_relay_that_keeps_exiting_is_retried_on_the_backoff_ladder(
+    repo: Path, docker: FakeDocker
+) -> None:
+    docker.states["ambient-icecast"] = EXITED_STATE
+    watchdog = relay_watchdog(repo, docker)
+
+    async def scenario() -> None:
+        for moment in (0.0, 1.0, 4.9, 5.0, 19.9, 20.0):
+            await watchdog.poll_once([], now=moment)
+
+    asyncio.run(scenario())
+    starts = docker.calls_matching("start", "ambient-icecast")
+    # Default ladder [5, 15, ...]: at 0, then 5 s later, then 15 s after that.
+    assert len(starts) == 3

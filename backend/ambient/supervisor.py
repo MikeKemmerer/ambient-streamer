@@ -93,8 +93,14 @@ ZMQ_ENDPOINT = "tcp://127.0.0.1:5555"
 # Icecast's mount registry; docker/icecast-entrypoint.sh re-renders it on SIGHUP.
 MOUNTS_LIST = "mounts.list"
 ICECAST_CONTAINER = "ambient-icecast"
+# Signalled from inside: `docker kill -s HUP` marks a container manually stopped
+# (Docker 29 daemon/kill.go), so `unless-stopped` no longer restarts it after a
+# reboot or crash. Measured: Icecast stayed down after a host reboot.
+ICECAST_RELOAD = ("exec", ICECAST_CONTAINER, "sh", "-c", "kill -HUP 1")
 # Streams /<mount>-silence for every listed mount; reads mounts.list at start.
 SILENCE_CONTAINER = "ambient-silence"
+# Global containers every channel depends on; the watchdog starts any that exit.
+RELAY_CONTAINERS = (ICECAST_CONTAINER, SILENCE_CONTAINER, "ambient-mediamtx", "ambient-directory")
 
 # Runs inside the composer, which ships python3-zmq. Both arguments arrive as
 # argv, never through a shell.
@@ -539,6 +545,11 @@ class Supervisor:
             finished_at=state.get("FinishedAt"),
         )
 
+    async def start_relay(self, container: str) -> CommandResult:
+        if container not in RELAY_CONTAINERS:
+            raise SupervisorError(f"{container!r} is not a relay container")
+        return await self.docker_argv(["start", container])
+
     async def live_slot(self, name: str) -> bool:
         """True when the `-next` slot holds the running composer."""
         return (await self.inspect(self.composer_container(name, slot_next=True))).running
@@ -707,7 +718,7 @@ class Supervisor:
         lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
         if entry not in {line.strip().lstrip("/") for line in lines}:
             atomic_write_lines(path, [*lines, entry])
-            result = await self.docker_argv(["kill", "-s", "HUP", ICECAST_CONTAINER])
+            result = await self.docker_argv(ICECAST_RELOAD)
             if result.returncode != 0:
                 LOG.warning("channel %s: added to %s but could not SIGHUP %s", name,
                             MOUNTS_LIST, ICECAST_CONTAINER)

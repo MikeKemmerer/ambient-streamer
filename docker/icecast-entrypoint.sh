@@ -8,8 +8,10 @@
 # Adding a channel must never restart Icecast: a restart takes every running
 # compositor's audio input with it (docs/contracts/audio-transport.md). So the
 # channel list lives in a bind-mounted file and SIGHUP re-renders + reloads.
+# Signal from inside the container: `docker kill -s HUP` makes Docker treat
+# Icecast as stopped by hand, so `unless-stopped` leaves it down after a reboot.
 #
-#   docker kill -s HUP ambient-icecast
+#   docker exec ambient-icecast sh -c 'kill -HUP 1'
 #
 set -eu
 
