@@ -10,7 +10,7 @@ import { liveBox, uploadPanel } from './common.js';
 export function mountSounds(host, ctx) {
   const name = ctx.name;
   const sb = chanData(name).soundboard;
-  const ui = { filter: '' };
+  const ui = { filter: '', editing: false };
 
   // --- local preview: plays on this phone only -----------------------------
   let audio = null;
@@ -73,18 +73,18 @@ export function mountSounds(host, ctx) {
           el('span', { class: 'pad__name', text: clip.name }),
           el('span', { class: 'pad__origin', text: clip.origin }),
         ]),
-        el('div', { class: 'pad__actions' }, [
+        el('div', { class: 'pad__actions', dataset: { editing: String(ui.editing) } }, [
           el('button', {
             type: 'button', class: 'pad__preview', 'aria-label': playing ? `stop preview of ${clip.name}` : `preview ${clip.name} on this phone`,
             onclick: () => startPreview(clip),
-          }, [icon(playing ? 'stop' : 'play', { size: 20 }), el('span', { text: playing ? 'Stop' : 'Preview' })]),
-          el('button', {
+          }, [icon(playing ? 'stop' : 'play', { size: 20, filled: true })]),
+          ui.editing ? el('button', {
             type: 'button', class: 'pad__delete', 'aria-label': `delete ${clip.name}`,
             onclick: async () => {
               if (playing) stopPreview();
               await deleteSound(name, clip);
             },
-          }, [icon('trash', { size: 20 })]),
+          }, [icon('trash', { size: 20 })]) : null,
         ]),
       ]);
     }));
@@ -118,12 +118,24 @@ export function mountSounds(host, ctx) {
     ];
   }, { cls: 'sendbar' });
 
+  const edit = iconBtn({
+    name: 'pencil',
+    label: 'Edit sounds',
+    onClick: () => {
+      ui.editing = !ui.editing;
+      edit.setAttribute('aria-pressed', String(ui.editing));
+      pads.refresh();
+    },
+  });
+  edit.setAttribute('aria-pressed', 'false');
+
   const upload = uploadPanel({ kind: 'soundboard', getChannel: () => name, title: 'Upload sounds' });
 
   host.append(el('div', { class: 'stack' }, [
     card({
       title: 'Soundboard',
       subtitle: 'Tap a pad to select it. Preview plays on this phone only.',
+      actions: edit,
       children: [filter, pads.node],
     }),
     upload.node,

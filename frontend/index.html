@@ -83,10 +83,11 @@
           <span class="muted" id="detail-genre"></span>
         </div>
         <div class="detail-actions">
-          <button id="btn-skip" type="button" title="Next track. Liquidsoap owns audio, so the video never notices.">Skip track</button>
-          <button id="btn-start" type="button">Start</button>
-          <button id="btn-stop" type="button">Stop</button>
-          <button id="btn-restart" type="button">Restart</button>
+          <button id="btn-skip" type="button" data-icon="skip" aria-label="Skip track"
+                  title="Skip track. Liquidsoap owns audio, so the video never notices.">Skip track</button>
+          <button id="btn-start" type="button" data-icon="play" aria-label="Start">Start</button>
+          <button id="btn-stop" type="button" data-icon="stop" aria-label="Stop">Stop</button>
+          <button id="btn-restart" type="button" data-icon="restart" aria-label="Restart">Restart</button>
         </div>
       </div>
 
@@ -109,14 +110,14 @@
               <div class="preview-status" id="preview-status">preview stopped</div>
             </div>
             <div class="row preview-controls">
-              <button id="btn-preview-start" type="button">Start preview</button>
-              <button id="btn-preview-stop" type="button">Stop</button>
+              <button id="btn-preview-start" type="button" data-icon="play" aria-label="Start preview">Start preview</button>
+              <button id="btn-preview-stop" type="button" data-icon="stop" aria-label="Stop preview">Stop</button>
               <label class="inline"><input type="checkbox" id="preview-audio"> audio</label>
               <span class="muted small" id="preview-engine"></span>
             </div>
             <p class="small muted" id="preview-audio-only" hidden>
-              Audio only &#8212; no preview. This channel delivers MP3 alone, so it runs no
-              compositor; listen with the MP3 stream below.
+              Audio only &#8212; this channel delivers MP3 alone, so there is no video.
+              Play listens to its MP3 stream in this browser.
             </p>
             <div class="feeds" id="feed-list" hidden>
               <span class="small muted">Open in VLC</span>
@@ -404,7 +405,7 @@
           <label class="inline" id="audio-shuffle-label"><input type="checkbox" id="audio-shuffle"> shuffle</label>
           <label class="inline">crossfade <input type="number" id="audio-crossfade" min="0" max="30" step="0.5" class="num-input"> s</label>
           <span class="spacer"></span>
-          <button id="btn-playlist-revert" type="button">Revert</button>
+          <button id="btn-playlist-revert" type="button" data-icon="undo" aria-label="Revert playlist changes">Revert</button>
           <button id="btn-playlist-save" type="button" class="primary">Save playlist</button>
         </div>
       </div>
@@ -415,7 +416,11 @@
           <div class="editor-col">
             <div class="pane-head">
               <h3>Soundboard</h3>
-              <button type="button" class="danger" id="btn-soundboard-stop"
+              <span class="spacer"></span>
+              <button type="button" id="btn-soundboard-edit" data-icon="pencil"
+                      aria-label="Edit sounds" aria-pressed="false"
+                      title="Edit sounds: show delete buttons"></button>
+              <button type="button" class="danger" id="btn-soundboard-stop" data-icon="stop"
                       aria-label="Stop sound effects"
                       title="Stop the active effect and clear queued effects">&#9632;</button>
             </div>
@@ -543,7 +548,7 @@
           <label class="inline">hold <input type="number" id="slides-hold" min="1" max="600" step="1" class="num-input"> s</label>
           <label class="inline">fade <input type="number" id="slides-fade" min="0" max="60" step="0.5" class="num-input"> s</label>
           <span class="spacer"></span>
-          <button id="btn-slides-revert" type="button">Revert</button>
+          <button id="btn-slides-revert" type="button" data-icon="undo" aria-label="Revert slide changes">Revert</button>
           <button id="btn-slides-save" type="button" class="primary">Save slides</button>
         </div>
       </div>

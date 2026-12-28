@@ -189,6 +189,7 @@ html[data-locked="true"] [data-mut]:not(.keep-live) { opacity: 0.5; }
 .iconbtn--danger { background: var(--bad-bg); border-color: #6b2a24; color: var(--bad-fg); }
 .iconbtn:active:not(:disabled) { background: var(--panel-3); }
 .iconbtn:disabled { opacity: 0.35; }
+.iconbtn[aria-pressed="true"] { background: var(--info-bg); border-color: var(--accent); color: var(--accent); }
 
 .hold {
   --tone: #c8453d; --tone-bg: #3a1512; --tone-line: #7a2c26;

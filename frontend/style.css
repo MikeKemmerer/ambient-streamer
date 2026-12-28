@@ -89,6 +89,13 @@ button.icon {
 }
 button.icon:hover:not(:disabled) { color: var(--fg); background: var(--panel-2); border-color: var(--line); }
 button.tiny { font-size: 11px; padding: 1px 8px; }
+/* Symbol-only buttons: the svg is decorative, aria-label names the action. */
+button.icon-button {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-inline-size: 28px; min-block-size: 24px; padding: 3px 6px; line-height: 0;
+}
+button.icon-button svg { display: block; }
+button.icon-button[aria-pressed="true"] { background: var(--info-bg); border-color: var(--accent); color: var(--accent); }
 
 input, select, textarea {
   background: var(--bg-raise);
@@ -748,6 +755,7 @@ dialog input[type="password"], dialog input[type="text"] { width: 100%; }
   button { min-height: 40px; padding: 6px 12px; font-size: 14px; touch-action: manipulation; }
   button.icon { min-width: 38px; padding: 4px 8px; }
   button.tiny { min-height: 34px; padding: 4px 10px; }
+  button.icon-button { min-inline-size: 40px; }
   button.link { min-height: 32px; font-size: 12px; }
   .card-actions button { min-height: 38px; font-size: 13px; }
   input, select, textarea { font-size: 16px; min-height: 40px; padding: 6px 8px; }
@@ -764,7 +772,7 @@ dialog input[type="password"], dialog input[type="text"] { width: 100%; }
 
   .back-link { min-height: 40px; }
   .detail-title { flex-wrap: wrap; }
-  .detail-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+  .detail-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(48px, 1fr)); }
 
   .tabs { overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }

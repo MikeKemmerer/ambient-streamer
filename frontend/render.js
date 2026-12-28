@@ -2,6 +2,8 @@
 // Nothing here uses innerHTML: every string that reaches the page came from disk
 // or from an operator, so it is set with textContent.
 
+import { icon } from './m/lib/icons.js';
+
 export function el(tag, props = {}, children = []) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -21,8 +23,63 @@ export function el(tag, props = {}, children = []) {
   return node;
 }
 
+// Filled glyphs read as transport controls; the rest are line icons.
+const FILLED_ICONS = new Set(['play', 'stop', 'skip']);
+
+/** Put `name`'s icon in a button; `label` is its accessible name and tooltip. */
+export function setIcon(button, name, label, { title = label, size = 16 } = {}) {
+  button.classList.add('icon-button');
+  button.setAttribute('aria-label', label);
+  button.title = title;
+  button.replaceChildren(icon(name, { size, filled: FILLED_ICONS.has(name) }));
+  return button;
+}
+
+/** A symbol-only button. `props` are el() props; `title` defaults to the label. */
+export function iconButton(name, label, { title, ...props } = {}) {
+  return setIcon(el('button', { type: 'button', ...props }), name, label, { title: title || label });
+}
+
+/** Static buttons declare `data-icon` and `aria-label` in the markup. */
+export function hydrateIcons(root = document) {
+  for (const button of root.querySelectorAll('button[data-icon]')) {
+    setIcon(button, button.dataset.icon, button.getAttribute('aria-label') || '',
+      { title: button.title || button.getAttribute('aria-label') || '' });
+  }
+}
+
 export function clear(node) {
   node.replaceChildren();
+}
+
+// The UI is usually served over plain HTTP on the LAN, where navigator.clipboard
+// does not exist. execCommand is the only copy left there, and it must run
+// inside the click, so it is reached synchronously when the API is missing.
+function legacyCopy(text) {
+  const previousFocus = document.activeElement;
+  const field = Object.assign(document.createElement('textarea'), { value: text });
+  field.setAttribute('readonly', '');
+  field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+  document.body.append(field);
+  field.select();
+  try {
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    field.remove();
+    previousFocus?.focus({ preventScroll: true });
+  }
+}
+
+/** Copy `text`; true on success. */
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return legacyCopy(text);
+  }
 }
 
 export function $(id) {
@@ -210,12 +267,12 @@ export function buildCard(name, handlers) {
   const metrics = el('div', { class: 'card-metrics' });
   const audioLine = el('div', { class: 'card-line', hidden: true }, [
     el('span', { class: 'glyph', text: '\u25A3' }),
-    el('span', { class: 'val', text: 'MP3 only \u2014 audio, no preview' }),
+    el('span', { class: 'val', text: 'MP3 only \u2014 audio, no video' }),
   ]);
 
-  const btnStart = el('button', { type: 'button', text: 'Start', onclick: stop(handlers.onStart) });
-  const btnStop = el('button', { type: 'button', text: 'Stop', onclick: stop(handlers.onStop) });
-  const btnRestart = el('button', { type: 'button', text: 'Restart', onclick: stop(handlers.onRestart) });
+  const btnStart = iconButton('play', 'Start', { onclick: stop(handlers.onStart) });
+  const btnStop = iconButton('stop', 'Stop', { onclick: stop(handlers.onStop) });
+  const btnRestart = iconButton('restart', 'Restart', { onclick: stop(handlers.onRestart) });
 
   const root = el('div', { class: 'card', dataset: { channel: name, tone: 'idle' }, onclick: () => handlers.onSelect(name) }, [
     el('div', { class: 'card-top' }, [dot, nameEl, stateChip, healthChip, uptime]),
@@ -377,11 +434,8 @@ export function feedRow(feed, onCopy) {
       feed.detail ? el('span', { class: 'feed-detail', text: feed.detail }) : null,
     ]),
     el('code', { class: 'stream-url', text: feed.url }),
-    el('button', {
+    iconButton('copy', `Copy the ${feed.label || feed.rendition} URL`, {
       class: 'small',
-      type: 'button',
-      text: 'Copy',
-      title: `Copy the ${feed.rendition} URL`,
       onclick: () => onCopy(feed.url),
     }),
   ]);
@@ -400,20 +454,18 @@ export function onAirRow(entry, index, { playing, disabled, onPlay }) {
       el('span', { class: 'dir', text: dir }),
       el('span', { class: 'base', text: base }),
     ]),
-    el('button', {
-      class: 'tiny',
-      // Pushing the track that is already on air would restart it from the top,
-      // which is not what "on air" reads as.
-      disabled: disabled || playing,
-      type: 'button',
-      title: playing
-        ? 'Already playing.'
-        : disabled
+    // Pushing the track that is already on air would restart it from the top,
+    // which is not what "on air" reads as.
+    playing
+      ? el('button', { class: 'tiny', type: 'button', disabled: true, title: 'Already playing.', text: 'on air' })
+      : iconButton('play', `Play ${base}`, {
+        class: 'tiny',
+        disabled,
+        title: disabled
           ? 'The channel is not running.'
-          : 'Interrupts the current track. Audio only — the video never restarts.',
-      text: playing ? 'on air' : 'Play',
-      onclick: () => onPlay(entry.path),
-    }),
+          : 'Play now. Interrupts the current track. Audio only — the video never restarts.',
+        onclick: () => onPlay(entry.path),
+      }),
   ]);
 }
 

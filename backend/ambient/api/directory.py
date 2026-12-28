@@ -57,17 +57,20 @@ async def _stations(state: AppState, request: Request) -> list[dict[str, Any]]:
         except Exception:  # a broken channel must not blank the whole directory
             continue
 
+        verdict = state.watchdog.latest.get(name)
+        running = verdict is not None and verdict.state == ChannelState.RUNNING
         if channel.needs_composer:
             feeds = [
                 {"kind": _KIND[rendition], "url": f"{base}/{name}/{rendition}/index.m3u8"}
                 for rendition in LISTENABLE
                 if (relay.get(f"{name}/{rendition}") or {}).get("ready")
             ]
-            if not feeds:
+            # A YouTube-only channel has no listenable HLS leg, but its MP3
+            # mount is still on air whenever the channel is.
+            if not feeds and not running:
                 continue
         else:
-            verdict = state.watchdog.latest.get(name)
-            if verdict is None or verdict.state != ChannelState.RUNNING:
+            if not running:
                 continue
             feeds = []
         # The channel's raw Icecast mount, for players that cannot do HLS or that
