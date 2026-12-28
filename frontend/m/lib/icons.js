@@ -27,6 +27,7 @@ const PATHS = {
   top: 'M5 4h14M12 20V8M6 14l6-6 6 6',
   bottom: 'M5 20h14M12 4v12M6 10l6 6 6-6',
   trash: 'M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6',
+  pencil: 'M4 20h4L19 9a2.83 2.83 0 0 0-4-4L4 16v4zM13.5 6.5l4 4',
   check: 'M20 6 9 17l-5-5',
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',

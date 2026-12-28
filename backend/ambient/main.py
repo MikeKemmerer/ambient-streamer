@@ -349,6 +349,17 @@ def resolve_frontend_dir(root: Path) -> Path:
     return (root / "frontend").resolve()
 
 
+class FrontendFiles(StaticFiles):
+    """The UI is ES modules that import each other by bare path. Heuristic
+    caching can pair a new module with a stale one after an upgrade, which fails
+    the whole import graph, so every load revalidates (a 304 on the LAN)."""
+
+    async def get_response(self, path: str, scope):  # type: ignore[override]
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def mount_frontend(app: FastAPI, directory: Path) -> bool:
     """Mount the UI at `/`. Call last: this route matches every unclaimed path."""
     if not directory.is_dir():
@@ -358,7 +369,7 @@ def mount_frontend(app: FastAPI, directory: Path) -> bool:
             directory,
         )
         return False
-    app.mount("/", StaticFiles(directory=directory, html=True), name="frontend")
+    app.mount("/", FrontendFiles(directory=directory, html=True), name="frontend")
     LOG.info("serving the operator UI from %s", directory)
     return True
 

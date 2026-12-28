@@ -219,7 +219,8 @@
 .pad__main { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; min-height: 84px; padding: 12px; text-align: left; background: transparent; border: 0; color: inherit; }
 .pad__name { font-size: 16px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
 .pad__origin { font: 600 10.5px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.05em; color: var(--fg-mute); }
-.pad__actions { display: grid; grid-template-columns: 1fr 52px; border-top: 1px solid #2f4858; }
+.pad__actions { display: grid; grid-template-columns: 1fr; border-top: 1px solid #2f4858; }
+.pad__actions[data-editing="true"] { grid-template-columns: 1fr 52px; }
 .pad__preview { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 46px; border: 0; background: rgba(255, 255, 255, 0.03); color: var(--fg-dim); font-size: 14px; font-weight: 600; }
 .pad__preview:active { background: rgba(255, 255, 255, 0.08); }
 .pad__delete { display: flex; align-items: center; justify-content: center; min-height: 46px; border: 0; border-left: 1px solid #2f4858; background: rgba(255, 255, 255, 0.03); color: #ffb4ad; }

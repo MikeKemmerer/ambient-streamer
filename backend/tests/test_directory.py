@@ -110,6 +110,20 @@ def test_the_operator_preview_is_not_a_station(api, relay) -> None:
     assert client.get("/directory.json", headers=AUTH).json()["stations"] == []
 
 
+def test_a_youtube_only_station_on_air_still_offers_its_mp3(api, relay) -> None:
+    """No listenable HLS leg, but Liquidsoap's mount is on air."""
+    from ambient.models import ChannelState, Health
+    from ambient.watchdog import Verdict
+
+    client, state = api
+    relay.update(ready("lofi", "lofi/preview"))
+    state.watchdog.latest["lofi"] = Verdict(ChannelState.RUNNING, Health.HEALTHY)
+
+    body = client.get("/directory.json", headers=AUTH).json()
+
+    assert [f["kind"] for f in body["stations"][0]["feeds"]] == ["mp3"]
+
+
 def test_both_internal_renditions_are_offered(api, relay) -> None:
     client, _state = api
     relay.update(ready("lofi/video", "lofi/audio"))

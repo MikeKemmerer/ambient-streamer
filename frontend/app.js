@@ -25,6 +25,7 @@ import {
   buildCard,
   channelTone,
   clear,
+  copyText,
   el,
   flatten,
   fmtBytes,
@@ -32,12 +33,15 @@ import {
   fmtNum,
   fmtUptime,
   healthTone,
+  hydrateIcons,
+  iconButton,
   makeSortable,
   metricTile,
   metricTone,
   mp3Only,
   pickRow,
   renderKv,
+  setIcon,
   splitPath,
   stateTone,
   toast,
@@ -100,7 +104,7 @@ const state = {
   plugins: [],
   presets: [],
   media: { audio: [], images: [] },
-  soundboard: { clips: [], selected: null },
+  soundboard: { clips: [], selected: null, editing: false },
   capacity: null,
   system: null,
   playlist: { saved: [], draft: [], watched: [], onair: [] },
@@ -146,6 +150,48 @@ const preview = new Preview($('preview-video'), (text, engine) => {
   $('preview-status').textContent = text;
   $('preview-engine').textContent = engine ? `engine: ${engine}` : '';
 });
+
+// MP3-only channels have no video leg, but their Icecast mount is a plain
+// stream any browser plays, so the preview listens to that instead.
+const listener = { audio: null, channel: null };
+
+function mp3FeedUrl(name) {
+  const feeds = (state.details.get(name) || {}).feeds;
+  const feed = Array.isArray(feeds) ? feeds.find((f) => f.rendition === 'mp3') : null;
+  return feed ? feed.url : null;
+}
+
+function startListening(name) {
+  stopListening();
+  const url = mp3FeedUrl(name);
+  if (!url) return;
+  const audio = new Audio();
+  const status = (text) => {
+    if (listener.audio === audio) $('preview-status').textContent = text;
+  };
+  audio.addEventListener('playing', () => status('listening to the MP3 stream'));
+  audio.addEventListener('waiting', () => status('buffering\u2026'));
+  audio.addEventListener('error', () => status('the MP3 stream could not be played'));
+  listener.audio = audio;
+  listener.channel = name;
+  audio.src = url;
+  $('preview-engine').textContent = 'engine: audio';
+  status('connecting\u2026');
+  audio.play().catch((err) => status(`could not play: ${(err && err.message) || err}`));
+}
+
+function stopListening() {
+  const audio = listener.audio;
+  if (!audio) return;
+  listener.audio = null;
+  listener.channel = null;
+  audio.pause();
+  // A paused live stream keeps downloading; dropping the source closes it.
+  audio.removeAttribute('src');
+  audio.load();
+  $('preview-status').textContent = 'preview stopped';
+  $('preview-engine').textContent = '';
+}
 
 const stream = new EventStream({
   headers: (extra) => authHeaders(extra),
@@ -515,6 +561,7 @@ function updateCard(name) {
 function selectChannel(name) {
   if (state.selected === name) return;
   if (preview.channel && preview.channel !== name) preview.stop();
+  if (listener.channel && listener.channel !== name) stopListening();
   const previous = state.selected;
   state.selected = name;
   if (previous) updateCard(previous);
@@ -527,7 +574,7 @@ function selectChannel(name) {
   state.playlist = { saved: [], draft: [], watched: [], onair: [] };
   state.slides = { saved: [], draft: [], watched: [] };
   stopSoundPreview();
-  state.soundboard = { clips: [], selected: null };
+  state.soundboard = { clips: [], selected: null, editing: false };
   state.resolutionDraft = null;
   state.paramDraft = {};
   resetDeliveryForm();
@@ -609,8 +656,12 @@ function renderOverview(ch, cfg) {
   const audioOnly = isMp3Only(state.selected);
   const heading = $('onair-heading');
   if (heading) heading.textContent = running ? 'Now on air' : 'Configured content';
-  // No compositor means no preview leg on the relay to play.
-  $('btn-preview-start').disabled = !running || audioOnly;
+  // No compositor means no video leg on the relay, so an MP3-only channel's
+  // preview is its MP3 stream.
+  const startPreview = $('btn-preview-start');
+  startPreview.disabled = !running || (audioOnly && !mp3FeedUrl(state.selected));
+  setIcon(startPreview, 'play', audioOnly ? 'Listen to the MP3 stream' : 'Start preview');
+  $('preview-audio').disabled = audioOnly;
   $('preview-audio-only').hidden = !audioOnly;
   syncComposerTabs(audioOnly);
   // The status field reports the selected plugin whether or not it is being drawn.
@@ -829,13 +880,10 @@ function syncPreviewLink() {
 
 async function copyFeedUrl(url) {
   if (!url) return;
-  try {
-    await navigator.clipboard.writeText(url);
+  if (await copyText(url)) {
     toast('ok', 'copied', 'paste it into VLC with Media \u203A Open Network Stream');
-  } catch {
-    // Clipboard access is refused on insecure origins, which is exactly where
-    // this UI usually runs, so say so rather than failing silently.
-    toast('warn', 'copy', `the browser refused clipboard access \u2014 the URL is ${url}`);
+  } else {
+    toast('warn', 'copy failed', `select and copy it by hand: ${url}`);
   }
 }
 
@@ -1115,23 +1163,23 @@ function renderSoundboardTab() {
     const preview = el('button', {
       class: 'tiny sound-preview',
       type: 'button',
-      title: `Preview ${clip.name} in this browser only`,
-      text: playing ? 'Stop preview' : 'Preview',
+      dataset: { name: clip.name },
       onclick: () => previewSound(clip, preview),
     });
+    showPreviewState(preview, playing);
     if (playing) soundPreviewButton = preview;
-    const remove = el('button', {
-      class: 'tiny danger sound-delete',
-      type: 'button',
-      'aria-label': `Delete ${clip.name}`,
-      text: 'Delete',
-      onclick: () => deleteSound(clip),
-    });
+    const remove = state.soundboard.editing
+      ? iconButton('trash', `Delete ${clip.name}`, {
+        class: 'tiny danger sound-delete',
+        onclick: () => deleteSound(clip),
+      })
+      : null;
     grid.append(el('div', {
       class: 'sound-pad',
       dataset: { selected: String(selected) },
     }, [choose, el('div', { class: 'sound-pad-actions' }, [preview, remove])]));
   }
+  syncSoundboardEdit();
   $('soundboard-empty').hidden = clips.length > 0;
   $('soundboard-empty').textContent = state.soundboard.clips.length
     ? 'no sounds match'
@@ -1144,6 +1192,24 @@ function renderSoundboardTab() {
 function selectSound(containerPath) {
   state.soundboard.selected = containerPath;
   $('soundboard-arm').checked = false;
+  renderSoundboardTab();
+}
+
+function showPreviewState(button, playing) {
+  const name = button.dataset.name;
+  setIcon(button, playing ? 'stop' : 'play',
+    playing ? `Stop preview of ${name}` : `Preview ${name} in this browser only`);
+}
+
+function syncSoundboardEdit() {
+  const button = $('btn-soundboard-edit');
+  const editing = state.soundboard.editing;
+  button.setAttribute('aria-pressed', String(editing));
+  button.title = editing ? 'Done editing: hide delete buttons' : 'Edit sounds: show delete buttons';
+}
+
+function toggleSoundboardEdit() {
+  state.soundboard.editing = !state.soundboard.editing;
   renderSoundboardTab();
 }
 
@@ -1215,7 +1281,7 @@ function stopSoundPreview() {
   soundPreviewToken += 1;
   if (soundPreviewAudio) soundPreviewAudio.pause();
   if (soundPreviewUrl) URL.revokeObjectURL(soundPreviewUrl);
-  if (soundPreviewButton) soundPreviewButton.textContent = 'Preview';
+  if (soundPreviewButton) showPreviewState(soundPreviewButton, false);
   soundPreviewAudio = null;
   soundPreviewUrl = null;
   soundPreviewButton = null;
@@ -1238,7 +1304,7 @@ async function previewSound(clip, button) {
   soundPreviewUrl = URL.createObjectURL(blob);
   soundPreviewAudio = new Audio(soundPreviewUrl);
   soundPreviewButton = button;
-  button.textContent = 'Stop preview';
+  showPreviewState(button, true);
   soundPreviewAudio.addEventListener('ended', stopSoundPreview, { once: true });
   try {
     await soundPreviewAudio.play();
@@ -2643,7 +2709,7 @@ function addScheduleRow(rule = {}) {
     el('div', { class: 'rule-field' }, [el('span', { class: 'rule-label', text: 'days' }), days]),
     el('label', {}, ['date', dateInput]),
     el('label', {}, ['preset', presetSelect]),
-    el('button', { type: 'button', class: 'danger', text: 'Remove', onclick: () => {
+    iconButton('trash', 'Remove rule', { class: 'danger', onclick: () => {
       row.remove();
       state.scheduleRows = state.scheduleRows.filter((r) => r.root !== row);
     } }),
@@ -3165,6 +3231,7 @@ function revealDetail() {
 }
 
 function wire() {
+  hydrateIcons();
   $('btn-back').addEventListener('click', () => scrollToPane('.pane-side'));
   $('btn-refresh').addEventListener('click', () => {
     refreshChannels();
@@ -3249,9 +3316,18 @@ function wire() {
   });
 
   $('btn-preview-start').addEventListener('click', () => {
-    if (state.selected) preview.start(state.selected);
+    if (!state.selected) return;
+    if (isMp3Only(state.selected)) {
+      startListening(state.selected);
+    } else {
+      stopListening();
+      preview.start(state.selected);
+    }
   });
-  $('btn-preview-stop').addEventListener('click', () => preview.stop());
+  $('btn-preview-stop').addEventListener('click', () => {
+    preview.stop();
+    stopListening();
+  });
   $('viz-visible').addEventListener('change', (event) => applyVizVisible(event.target.checked));
   $('viz-opacity').addEventListener('input', (event) => {
     $('viz-opacity-value').textContent = `${event.target.value}%`;
@@ -3265,6 +3341,7 @@ function wire() {
   $('soundboard-arm').addEventListener('change', () => syncSoundboardSubmit());
   $('btn-soundboard-submit').addEventListener('click', () => submitSound());
   $('btn-soundboard-stop').addEventListener('click', () => stopSoundboard());
+  $('btn-soundboard-edit').addEventListener('click', () => toggleSoundboardEdit());
   $('image-filter').addEventListener('input', () => renderSlidesTab());
   $('btn-playlist-add-all').addEventListener('click', () => addAll('audio'));
   $('btn-slides-add-all').addEventListener('click', () => addAll('images'));

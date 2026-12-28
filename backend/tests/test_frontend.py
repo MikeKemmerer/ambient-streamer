@@ -104,6 +104,14 @@ def test_static_assets_carry_a_sane_content_type(ui) -> None:
     assert "vendored" in nested.text
 
 
+def test_ui_modules_revalidate_so_an_upgrade_never_mixes_versions(ui) -> None:
+    client, _frontend = ui
+    first = client.get("/app.js")
+    assert first.headers["cache-control"] == "no-cache"
+    again = client.get("/app.js", headers={"If-None-Match": first.headers["etag"]})
+    assert again.status_code == 304
+
+
 def test_source_ui_includes_soundboard_controls() -> None:
     root = Path(__file__).resolve().parents[2]
     html = (root / "frontend" / "index.html").read_text(encoding="utf-8")
