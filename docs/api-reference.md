@@ -149,6 +149,7 @@ Common `error` tokens: `unauthorized`, `forbidden`, `unknown_channel`, `invalid_
 | POST | `/api/channels/{name}/plex/sync` | **extension** — sync now |
 | GET | `/api/channels/{name}/soundboard` | **extension** — playable effects |
 | GET | `/api/channels/{name}/soundboard/preview` | **extension** — browser-only audio |
+| DELETE | `/api/channels/{name}/soundboard?clip=...` | **extension** — delete one effect, built-ins included |
 | POST | `/api/channels/{name}/soundboard/play` | **extension** — overlay one effect |
 | POST | `/api/channels/{name}/soundboard/stop` | **extension** — stop and clear effects |
 | GET | `/api/plugins` | contract |
@@ -777,6 +778,7 @@ paths accepted by the play endpoint.
 |--------|------|-------|
 | GET | `/api/channels/{name}/soundboard` | list shared and channel-local effects |
 | GET | `/api/channels/{name}/soundboard/preview?clip=...` | authenticated audio for browser-only preview |
+| DELETE | `/api/channels/{name}/soundboard?clip=...` | `200`; delete one listed effect, built-ins included |
 | POST | `/api/channels/{name}/soundboard/play` | `202`; body `{ "clip": "/media/common/soundboard/air-horn.wav" }` |
 | POST | `/api/channels/{name}/soundboard/stop` | `202`; stop the active effect and clear queued effects |
 | POST | `/api/media/soundboard/upload` | audio-probed upload to `common` or one channel |
@@ -785,9 +787,16 @@ The play endpoint accepts only a path returned by the channel's soundboard listi
 mixes the effect over the post-crossfade music source, ducks music to 35% with a 150 ms fade,
 and limits the result before Icecast. FFmpeg is never restarted.
 
+Delete accepts the same listed paths. Deleting a shared (`common`) effect removes it from every
+channel. Built-in effects ship in the release archive and an upgrade copies them back, so a
+deleted shared effect is also recorded in `common/soundboard/.removed` and stays hidden.
+Uploading a file with the same name again removes it from that list. If an upgrade has already
+restored the hidden file, upload with `on_conflict=rename` or delete the file by hand first.
+
 The operator UI never sends a pad click directly to the stream. Select a sound, preview it in
 the browser if needed, check **Arm stream playback**, then press **Play selected sound**. The
 arm checkbox clears after every submission attempt and whenever the selected sound changes.
+Each pad has **Preview** and **Delete** below its name; delete asks for confirmation first.
 
 ---
 

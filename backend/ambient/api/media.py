@@ -29,7 +29,9 @@ from ..media import (
     MediaError,
     MediaKind,
     MediaRoots,
+    removed_sounds,
     resolve_selection,
+    restore_sounds,
 )
 from ..models import ChannelConfig, ImageOrder, StrictModel
 from ..uploads import (
@@ -85,8 +87,11 @@ def _listing(state: AppState, tree: Path, kind: MediaKind, *, profiles: bool) ->
     if not folder.is_dir():
         return []
     items: list[dict[str, Any]] = []
+    removed = removed_sounds(folder) if kind is MediaKind.SOUNDBOARD else set()
     for path in sorted(p for p in folder.rglob("*") if p.is_file()):
         if path.name.startswith(".") or path.suffix.lower() not in kind.extensions:
+            continue
+        if path.relative_to(folder).as_posix() in removed:
             continue
         entry: dict[str, Any] = {
             "path": _relative(state, path),
@@ -324,6 +329,10 @@ async def _upload(
         raise _refused(exc) from exc
 
     stored = [r for r in results if r.ok]
+    if stored and upload.kind is MediaKind.SOUNDBOARD:
+        await asyncio.to_thread(
+            restore_sounds, upload.directory, [r.filename for r in stored if r.filename]
+        )
     # A rejected batch stored nothing, so rewriting a watched list would be churn.
     recompiled = (
         await asyncio.to_thread(_recompile_uploaded, state, upload) if stored else []

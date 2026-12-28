@@ -156,6 +156,8 @@ export const api = {
   soundboard: (name) => request('GET', `/api/channels/${enc(name)}/soundboard`),
   previewSound: (name, clip) =>
     requestBlob(`/api/channels/${enc(name)}/soundboard/preview${query({ clip })}`),
+  deleteSound: (name, clip) =>
+    request('DELETE', `/api/channels/${enc(name)}/soundboard${query({ clip })}`),
   playSound: (name, clip) =>
     request('POST', `/api/channels/${enc(name)}/soundboard/play`, { clip }),
   stopSoundboard: (name) => request('POST', `/api/channels/${enc(name)}/soundboard/stop`),

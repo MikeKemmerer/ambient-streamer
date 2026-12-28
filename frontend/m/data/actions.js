@@ -379,6 +379,27 @@ export async function stopSounds(name) {
   if (result !== undefined) toast('ok', 'soundboard', 'stopped');
 }
 
+export async function deleteSound(name, clip) {
+  if (!ensureUnlocked()) return false;
+  const shared = clip.origin === 'common';
+  const ok = await confirmSheet({
+    title: `Delete ${clip.name}?`,
+    tone: 'danger',
+    body: shared
+      ? `${clip.name} is a shared sound, so it disappears from every channel's soundboard.`
+      : `${clip.name} is removed from ${name}'s soundboard.`,
+    detail: shared
+      ? 'The file is deleted. Built-in sounds stay deleted after an upgrade; upload one again to bring it back.'
+      : 'The file is deleted. Upload it again to bring it back.',
+    confirm: { label: 'Hold to delete', mode: 'hold', ms: 1200, variant: 'danger', icon: 'trash' },
+  });
+  if (!ok) return false;
+  const result = await guard(`delete ${clip.name}`, () => api.deleteSound(name, clip.container_path), 'deleted');
+  if (result === undefined) return false;
+  await loadSoundboard(name);
+  return true;
+}
+
 // --------------------------------------------------------------------------
 // Look
 // --------------------------------------------------------------------------

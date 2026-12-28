@@ -1120,10 +1120,17 @@ function renderSoundboardTab() {
       onclick: () => previewSound(clip, preview),
     });
     if (playing) soundPreviewButton = preview;
+    const remove = el('button', {
+      class: 'tiny danger sound-delete',
+      type: 'button',
+      'aria-label': `Delete ${clip.name}`,
+      text: 'Delete',
+      onclick: () => deleteSound(clip),
+    });
     grid.append(el('div', {
       class: 'sound-pad',
       dataset: { selected: String(selected) },
-    }, [choose, preview]));
+    }, [choose, el('div', { class: 'sound-pad-actions' }, [preview, remove])]));
   }
   $('soundboard-empty').hidden = clips.length > 0;
   $('soundboard-empty').textContent = state.soundboard.clips.length
@@ -1166,6 +1173,34 @@ async function submitSound() {
     $('soundboard-arm').checked = false;
     syncSoundboardSubmit();
   }
+}
+
+async function deleteSound(clip) {
+  const name = state.selected;
+  if (!name) return;
+  const shared = clip.origin === 'common';
+  const ok = await confirmRestart({
+    title: `Delete ${clip.name}?`,
+    chip: 'cannot be undone',
+    body: shared
+      ? `${clip.name} is a shared sound, so it disappears from every channel's soundboard.`
+      : `${clip.name} is removed from ${name}'s soundboard.`,
+    cost: 'The file is deleted. Upload it again to bring it back.',
+    note: shared ? 'Built-in sounds stay deleted after an upgrade.' : '',
+    okText: 'Delete sound',
+  });
+  if (!ok) return;
+  if (soundPreviewClip === clip.container_path) stopSoundPreview();
+  const result = await guard(
+    `delete ${clip.name}`,
+    () => api.deleteSound(name, clip.container_path),
+    'deleted',
+  );
+  if (result === undefined) return;
+  await loadSoundboard(name);
+  renderSoundboardTab();
+  // The pad holding the focused button is gone; keep focus inside the soundboard.
+  $('soundboard-filter').focus();
 }
 
 let soundPreviewAudio = null;
