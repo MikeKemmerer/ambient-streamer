@@ -145,6 +145,20 @@ is logged and emitted as `restart_failed`; it does not stop the loop or affect o
 **A tight restart loop against YouTube ingest looks like abuse.** That is what the ladder is
 for.
 
+### Global relays
+
+Each poll also checks `ambient-icecast`, `ambient-silence`, `ambient-mediamtx` and
+`ambient-directory`. One that has **exited** is started again and reported as a system-wide
+`watchdog.event` (`channel: null`) with `event: relay_started`, or `relay_start_failed` if
+`docker start` fails. Retries follow the same backoff ladder per container. A missing container
+(the stack is not deployed) and Docker's own `restarting` state are left alone.
+
+Docker's restart policy alone is not enough. **Measured:** after a host reboot `unless-stopped`
+left Icecast down because an earlier `docker kill -s HUP` had marked it as stopped by hand.
+Every channel container came back, every compositor looped on `Failed to resolve hostname
+icecast`, and every MP3 feed was silent. Reload Icecast with
+`docker exec ambient-icecast sh -c 'kill -HUP 1'` instead.
+
 ### Watching it
 
 ```bash
@@ -253,8 +267,8 @@ grep -c . channels/mounts.list
 
 Usual causes, in order of likelihood:
 
-1. The channel is missing from `channels/mounts.list` — add it and `docker kill -s HUP
-   ambient-icecast`.
+1. The channel is missing from `channels/mounts.list` — add it and
+   `docker exec ambient-icecast sh -c 'kill -HUP 1'`.
 2. The root `.env` was not passed to Compose, so `ICECAST_SOURCE_PASSWORD` resolved to empty.
    Use `scripts/channel.sh` or the API, never bare `docker compose`.
 3. The playlist is empty or every file failed to open.

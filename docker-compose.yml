@@ -45,8 +45,9 @@ services:
       - ./docker/icecast-entrypoint.sh:/usr/local/bin/icecast-entrypoint.sh:ro
       - ./docker/icecast.xml:/etc/ambient/icecast.xml:ro
       # mounts.list — one channel mount per line, written by scripts/new-channel.sh.
-      # Adding a channel is a SIGHUP, never a restart:
-      #   docker kill -s HUP ambient-icecast
+      # Adding a channel is a SIGHUP from inside, never a restart and never
+      # `docker kill -s HUP` (that disables the restart policy below):
+      #   docker exec ambient-icecast sh -c 'kill -HUP 1'
       - ${AMBIENT_DATA_DIR:-./channels}:/etc/ambient/channels:ro
       # Fallback MP3s, served through fileserve as /fallback/<channel>.mp3.
       # Generate with scripts/make-fallback.sh — they must be MP3 256k/44.1k/stereo.

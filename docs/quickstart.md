@@ -255,12 +255,14 @@ watchdog) appends it to `channels/mounts.list` if it is missing, SIGHUPs Icecast
 
 ```bash
 echo lofi >> channels/mounts.list
-docker kill -s HUP ambient-icecast
+docker exec ambient-icecast sh -c 'kill -HUP 1'
 docker restart ambient-silence
 ```
 
 `SIGHUP` re-renders the config and reloads Icecast in place. **Never restart Icecast** — that
-takes every running channel's audio input with it.
+takes every running channel's audio input with it. Send the signal from inside the container,
+never with `docker kill -s HUP`: Docker treats any `docker kill` as a manual stop, so
+`restart: unless-stopped` would leave Icecast down after the next reboot.
 
 Check it took:
 
@@ -464,7 +466,7 @@ docker exec lofi-composer cat /run/ambient/lofi/filtergraph.txt
 | Channels start with empty media directories | same cause — the daemon resolves bind sources on the host | as above |
 | `the 'ambient' network is missing` | global stack is down | `docker compose -p ambient up -d` |
 | Channel starts, stream is silent | root `.env` was not passed to Compose | use `scripts/channel.sh` or the API, never bare `docker compose` |
-| `Error opening input files: Connection refused` at composer start | Icecast mount not registered | step 7, then `docker kill -s HUP ambient-icecast` |
+| `Error opening input files: Connection refused` at composer start | Icecast mount not registered | step 7, then `docker exec ambient-icecast sh -c 'kill -HUP 1'` |
 | Composer exits immediately, `HOT_SET is empty` | environment override set to an empty string | unset it; the default is `showfreqs-bars` |
 | Composer dies with `plugin 'x' does not derive its size from ${WIDTH}x${HEIGHT}` | plugin fragment uses a literal size | see [plugin-development.md](plugin-development.md) |
 | Composer dies with `requires filter 'x', absent from this build` | plugin needs a filter this FFmpeg lacks | rebuild the composer image, or drop the plugin from `hot_set` |

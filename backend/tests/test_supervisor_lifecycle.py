@@ -108,8 +108,11 @@ def test_start_registers_the_icecast_mount_once(repo: Path, docker: FakeDocker) 
     asyncio.run(sup.start("lofi"))
 
     assert mounts.read_text(encoding="utf-8").splitlines() == ["# header", "other", "lofi"]
-    hups = [call for call in docker.calls if call[1:2] == ["kill"]]
-    assert hups == [["docker", "kill", "-s", "HUP", "ambient-icecast"]]
+    # Never `docker kill -s HUP`: Docker then treats Icecast as stopped by hand
+    # and `unless-stopped` leaves it down after a reboot.
+    assert not [call for call in docker.calls if call[1:2] == ["kill"]]
+    reloads = docker.calls_matching("exec", "ambient-icecast")
+    assert reloads == [["docker", "exec", "ambient-icecast", "sh", "-c", "kill -HUP 1"]]
     # No silence container to inspect: restarted both times, harmlessly.
     assert len(docker.calls_matching("restart", "ambient-silence")) == 2
 

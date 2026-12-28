@@ -107,7 +107,7 @@ audio input with it:
 
 ```bash
 echo lofi >> channels/mounts.list
-docker kill -s HUP ambient-icecast
+docker exec ambient-icecast sh -c 'kill -HUP 1'
 ```
 
 ### 4. Compile and start
@@ -215,7 +215,7 @@ docker compose --project-name ambient-lofi \
 | Color | `PUT /api/channels/<ch>/color`, or an image's color profile | one frame |
 | Visualization plugin | `PUT /api/channels/<ch>/visualization` | one frame, clean cut |
 | Restart Liquidsoap | Icecast fallback mount absorbs it | 0 s, 0.00 % silence |
-| Add a channel to Icecast | `mounts.list` + `docker kill -s HUP ambient-icecast` | no restart |
+| Add a channel to Icecast | `mounts.list` + `docker exec ambient-icecast sh -c 'kill -HUP 1'` | no restart |
 | Fill in a stream key | the relay reads it when the path goes ready | no relay restart |
 | Restart the composer, make-before-break | `POST /api/channels/<ch>/restart` | **~1.4 s** on the YouTube leg, and a new ingest session |
 | Restart the composer, blunt | `scripts/channel.sh restart <ch>` | **13.7 s**, and a new ingest session |

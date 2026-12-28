@@ -23,6 +23,7 @@ from typing import Callable, Protocol
 from .config import Workspace
 from .events import CHANNEL_PROGRESS, CHANNEL_STATUS, WATCHDOG_EVENT, EventHub
 from .models import ChannelState, Health
+from .supervisor import RELAY_CONTAINERS
 
 LOG = logging.getLogger("ambient.watchdog")
 
@@ -273,6 +274,8 @@ class Watchdog:
     latest: dict[str, Verdict] = field(default_factory=dict)
     cpu: dict[str, float] = field(default_factory=dict)
     enabled: bool = True
+    # Per relay container: (attempts since it last ran, earliest next start).
+    relays: dict[str, tuple[int, float]] = field(default_factory=dict)
     _task: asyncio.Task | None = field(default=None, repr=False)
     _stopping: asyncio.Event | None = field(default=None, repr=False)
 
@@ -419,6 +422,10 @@ class Watchdog:
     async def poll_once(self, names: list[str], now: float | None = None) -> dict[str, Verdict]:
         loop = asyncio.get_running_loop()
         moment = loop.time() if now is None else now
+        try:
+            await self.check_relays(moment)
+        except Exception:  # a relay check must not stop the channels being watched
+            LOG.exception("watchdog relay check failed")
         verdicts: dict[str, Verdict] = {}
         for name in names:
             try:
@@ -444,6 +451,46 @@ class Watchdog:
             return bool(lock(name).locked())
         except Exception:
             return False
+
+    async def check_relays(self, now: float) -> None:
+        """Start a global relay container that has exited.
+
+        Docker's restart policy is not enough: a container it believes was
+        stopped by hand stays down across a reboot, and Icecast being down
+        silences every channel at once.
+        """
+        inspect = getattr(self.supervisor, "inspect", None)
+        start = getattr(self.supervisor, "start_relay", None)
+        if inspect is None or start is None:
+            return
+        for container in RELAY_CONTAINERS:
+            info = await inspect(container)
+            if info.running:
+                self.relays.pop(container, None)
+                continue
+            # Missing means the stack is not deployed; other states belong to Docker.
+            if not info.exists or info.status != "exited":
+                continue
+            attempts, retry_at = self.relays.get(container, (0, 0.0))
+            if now < retry_at:
+                continue
+            self.relays[container] = (attempts + 1, now + self.backoff(attempts))
+            result = await start(container)
+            if result.ok:
+                await self._emit_system("relay_started", container, recovered=True,
+                                        exit_code=info.exit_code)
+            else:
+                await self._emit_system("relay_start_failed", container,
+                                        detail=(result.stderr or result.stdout).strip()[:300])
+
+    async def _emit_system(self, event: str, container: str, **data: object) -> None:
+        LOG.warning("watchdog %s %s %s", event, container, data)
+        if self.events is not None:
+            await self.events.publish(
+                WATCHDOG_EVENT,
+                {"event": event, "fault": "relay_stopped", "action": f"start {container}",
+                 "container": container, **data},
+            )
 
     async def _emit(self, name: str, event: str, **data: object) -> None:
         LOG.info("channel %s: watchdog %s %s", name, event, data)

@@ -149,9 +149,10 @@ def api(repo: Path, docker: FakeDocker, monkeypatch: pytest.MonkeyPatch):
         state = app.state.ambient
         state.watchdog.enabled = False
         state.scheduler.enabled = False
+        # The first watchdog cycle runs against the real `docker`; disabling only
+        # skips later cycles, so stop the task or it can overwrite a test's verdict.
+        client.portal.call(state.watchdog.stop)
         state.supervisor.runner = docker
-        # The first watchdog cycle ran against the real `docker` before the
-        # fake was installed; its verdict would mask what a test sets up.
         state.watchdog.latest.clear()
         state.watchdog.channels.clear()
         yield client, state

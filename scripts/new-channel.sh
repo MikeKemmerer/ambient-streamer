@@ -182,7 +182,7 @@ else
 	printf '%s\n' "$CHANNEL" >>"$MOUNTS_LIST"
 	ok "channels/mounts.list += $CHANNEL"
 	if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx ambient-icecast; then
-		docker kill -s HUP ambient-icecast >/dev/null 2>&1 \
+		docker exec ambient-icecast sh -c 'kill -HUP 1' >/dev/null 2>&1 \
 			&& ok "icecast reloaded (SIGHUP, no restart)" \
 			|| warn "could not SIGHUP ambient-icecast — reload it before starting the channel"
 		# Reads mounts.list only at start; it serves this channel's live fallback.

@@ -492,7 +492,7 @@ shell.
 | Action | Command | Cost |
 |--------|---------|------|
 | Re-check the host after any change | `scripts/install.sh --check` | none — writes nothing |
-| Add an Icecast mount | `echo <ch> >> channels/mounts.list && docker kill -s HUP ambient-icecast` | none — **never restart Icecast**, it takes every channel's audio with it |
+| Add an Icecast mount | `echo <ch> >> channels/mounts.list && docker exec ambient-icecast sh -c 'kill -HUP 1'` | none — **never restart Icecast**, it takes every channel's audio with it |
 | Fill in a stream key | edit `channels/<ch>/.env` | none — the relay reads it at path-ready time |
 | Change media or playlist | recompile the channel | none — watched paths update live |
 | Change color or plugin | API, or a ZMQ command | one frame |
