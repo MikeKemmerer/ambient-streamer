@@ -1206,6 +1206,20 @@ async function route(url, init) {
     });
   }
 
+  if (tail === 'soundboard' && method === 'DELETE') {
+    const clip = url.searchParams.get('clip') || '';
+    const path = clip.startsWith('/media/common/')
+      ? `common/${clip.slice('/media/common/'.length)}`
+      : `channels/${name}/${clip.slice('/media/channel/'.length)}`;
+    const list = clip.startsWith('/media/common/')
+      ? MEDIA_SOUNDBOARD.common
+      : (MEDIA_SOUNDBOARD.channels[name] || []);
+    const at = list.indexOf(path);
+    if (at < 0) return fail(404, 'unknown_sound', `'${clip}' is not a soundboard clip`);
+    list.splice(at, 1);
+    return json({ deleted: true, channel: name, clip, origin: clip.startsWith('/media/common/') ? 'common' : 'channel' });
+  }
+
   if (tail === 'soundboard/preview' && method === 'GET') {
     return new Response(previewWav(), { headers: { 'Content-Type': 'audio/wav' } });
   }

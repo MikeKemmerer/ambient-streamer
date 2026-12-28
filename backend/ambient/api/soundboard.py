@@ -11,7 +11,7 @@ from starlette.responses import FileResponse
 
 from .. import liqctl
 from ..main import ApiError, AppState
-from ..media import MediaRoots, discover_soundboard
+from ..media import MediaKind, MediaRoots, discover_soundboard, remove_sound
 from ..models import StrictModel
 from .deps import Authed
 
@@ -76,6 +76,25 @@ async def preview_sound(
 ) -> FileResponse:
     _channel, _selection, item = _selected_clip(state, name, clip)
     return FileResponse(item.host_path, filename=item.host_path.name)
+
+
+@router.delete("/{name}/soundboard")
+async def delete_sound(
+    name: str,
+    clip: str = Query(...),
+    state: AppState = Authed,
+) -> dict[str, Any]:
+    """Delete a clip, built-ins included. A shared clip disappears for every channel."""
+    channel, _selection, item = _selected_clip(state, name, clip)
+    common = item.origin == "common"
+    tree = state.workspace.common_dir if common else channel.directory
+    try:
+        await asyncio.to_thread(
+            remove_sound, tree / MediaKind.SOUNDBOARD.folder, item.host_path, remember=common
+        )
+    except OSError as exc:
+        raise ApiError(500, "delete_failed", f"could not delete {clip!r}: {exc.strerror}") from exc
+    return {"deleted": True, "channel": name, "clip": clip, "origin": item.origin}
 
 
 @router.post("/{name}/soundboard/play", status_code=202)

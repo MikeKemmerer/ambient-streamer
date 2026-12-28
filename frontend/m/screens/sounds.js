@@ -1,7 +1,7 @@
 // Sounds: sound effects the stream plays on demand.
 
 import { api } from '../../api.js';
-import { sendSound, stopSounds } from '../data/actions.js';
+import { deleteSound, sendSound, stopSounds } from '../data/actions.js';
 import { chanData, channelState, guard, loadSoundboard, state } from '../data/store.js';
 import { card, chip, el, empty, holdButton, iconBtn, spinner, textInput, toast } from '../lib/ui.js';
 import { icon } from '../lib/icons.js';
@@ -73,10 +73,19 @@ export function mountSounds(host, ctx) {
           el('span', { class: 'pad__name', text: clip.name }),
           el('span', { class: 'pad__origin', text: clip.origin }),
         ]),
-        el('button', {
-          type: 'button', class: 'pad__preview', 'aria-label': playing ? `stop preview of ${clip.name}` : `preview ${clip.name} on this phone`,
-          onclick: () => startPreview(clip),
-        }, [icon(playing ? 'stop' : 'play', { size: 20 }), el('span', { text: playing ? 'Stop' : 'Preview' })]),
+        el('div', { class: 'pad__actions' }, [
+          el('button', {
+            type: 'button', class: 'pad__preview', 'aria-label': playing ? `stop preview of ${clip.name}` : `preview ${clip.name} on this phone`,
+            onclick: () => startPreview(clip),
+          }, [icon(playing ? 'stop' : 'play', { size: 20 }), el('span', { text: playing ? 'Stop' : 'Preview' })]),
+          el('button', {
+            type: 'button', class: 'pad__delete', 'aria-label': `delete ${clip.name}`,
+            onclick: async () => {
+              if (playing) stopPreview();
+              await deleteSound(name, clip);
+            },
+          }, [icon('trash', { size: 20 })]),
+        ]),
       ]);
     }));
   });

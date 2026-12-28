@@ -499,6 +499,20 @@ def test_soundboard_upload_is_audio_probed_without_recompiling(uploader, repo: P
     assert (repo / "common" / "soundboard" / "air-horn.wav").is_file()
 
 
+def test_uploading_a_deleted_sound_again_makes_it_visible(uploader, repo: Path) -> None:
+    client, _state = uploader
+    folder = repo / "common" / "soundboard"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / ".removed").write_text("air-horn.wav\napplause.wav\n", encoding="utf-8")
+
+    response = send(client, "soundboard", [part("air-horn.wav", wav_bytes())])
+
+    assert response.status_code == 200
+    assert (folder / ".removed").read_text(encoding="utf-8").split() == ["applause.wav"]
+    names = [c["name"] for c in client.get("/api/channels/lofi/soundboard", headers=AUTH).json()["clips"]]
+    assert "air-horn" in names
+
+
 def test_oversize_is_refused_while_the_body_streams(uploader, repo: Path) -> None:
     client, state = uploader
     state.workspace.ambient.uploads.max_file_mb = 1

@@ -134,6 +134,56 @@ def test_unknown_sound_is_refused(api, repo: Path, docker) -> None:
     assert response.json()["error"] == "unknown_sound"
 
 
+def listed(client, channel: str = "lofi") -> list[str]:
+    response = client.get(f"/api/channels/{channel}/soundboard", headers=AUTH)
+    return [clip["container_path"] for clip in response.json()["clips"]]
+
+
+def test_deleting_a_shared_clip_keeps_it_gone_after_an_upgrade_restores_it(
+    api, repo: Path
+) -> None:
+    """Built-ins ship in the release archive, which an upgrade copies back."""
+    client, _state = api
+    add_clips(repo)
+    shipped = repo / "common" / "soundboard" / "air-horn.wav"
+
+    response = client.delete(
+        "/api/channels/lofi/soundboard", params={"clip": COMMON}, headers=AUTH
+    )
+
+    assert response.status_code == 200
+    assert response.json()["origin"] == "common"
+    assert not shipped.exists()
+    shipped.write_bytes(b"shared")  # what a release upgrade does
+    assert listed(client) == [LOCAL]
+    library = client.get("/api/media/soundboard", headers=AUTH).json()
+    assert library["common"] == []
+
+
+def test_deleting_a_channel_clip_removes_only_that_file(api, repo: Path) -> None:
+    client, _state = api
+    add_clips(repo)
+
+    response = client.delete(
+        "/api/channels/lofi/soundboard", params={"clip": LOCAL}, headers=AUTH
+    )
+
+    assert response.status_code == 200
+    assert not (repo / "channels" / "lofi" / "soundboard" / "metal-pipe.wav").exists()
+    assert not (repo / "channels" / "lofi" / "soundboard" / ".removed").exists()
+    assert listed(client) == [COMMON]
+
+
+def test_delete_refuses_a_path_outside_the_soundboard(api, repo: Path) -> None:
+    client, _state = api
+    add_clips(repo)
+    response = client.delete(
+        "/api/channels/lofi/soundboard", params={"clip": "/etc/passwd"}, headers=AUTH
+    )
+    assert response.status_code == 404
+    assert response.json()["error"] == "unknown_sound"
+
+
 def test_soundboard_stop_flushes_and_skips(api, docker, monkeypatch) -> None:
     client, _state = api
     docker.states["lofi-liquidsoap"] = RUNNING_STATE

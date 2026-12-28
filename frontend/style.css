@@ -475,8 +475,7 @@ main {
 .sound-pad {
   min-height: 82px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
+  grid-template-rows: 1fr auto;
   gap: 8px;
   padding: 9px 10px;
   text-align: left;
@@ -506,6 +505,8 @@ main {
   text-transform: uppercase;
 }
 .sound-preview { white-space: nowrap; }
+.sound-pad-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.sound-delete { margin-inline-start: auto; }
 .soundboard-submit {
   display: grid;
   gap: 7px;

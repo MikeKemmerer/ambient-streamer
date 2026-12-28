@@ -100,8 +100,11 @@ def discover_soundboard(roots: MediaRoots) -> SelectionResult:
         folder = tree / MediaKind.SOUNDBOARD.folder
         if not folder.is_dir():
             continue
+        removed = removed_sounds(folder)
         for path in sorted(folder.rglob("*"), key=lambda item: natural_key(str(item))):
             if path.name.startswith(".") or path.suffix.lower() not in AUDIO_EXTENSIONS:
+                continue
+            if path.relative_to(folder).as_posix() in removed:
                 continue
             real = path.resolve()
             if not real.is_file() or not _is_under(real, tree):
@@ -114,6 +117,35 @@ def discover_soundboard(roots: MediaRoots) -> SelectionResult:
                 )
             )
     return result
+
+
+# Deleted soundboard clips, one folder-relative path per line. A release upgrade
+# copies the shipped built-ins back, so deleting the file alone does not last.
+SOUNDBOARD_REMOVED = ".removed"
+
+
+def removed_sounds(folder: Path) -> set[str]:
+    try:
+        text = (folder / SOUNDBOARD_REMOVED).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return set()
+    return {line.strip() for line in text.splitlines() if line.strip()}
+
+
+def remove_sound(folder: Path, host_path: Path, *, remember: bool) -> None:
+    """Delete one clip; `remember` keeps it hidden if an upgrade restores it."""
+    if remember:
+        relative = host_path.relative_to(folder.resolve()).as_posix()
+        atomic_write_lines(folder / SOUNDBOARD_REMOVED, sorted(removed_sounds(folder) | {relative}))
+    host_path.unlink(missing_ok=True)
+
+
+def restore_sounds(folder: Path, names: Iterable[str]) -> None:
+    """Un-hide clips that were uploaded again under a deleted name."""
+    removed = removed_sounds(folder)
+    remaining = removed - set(names)
+    if remaining != removed:
+        atomic_write_lines(folder / SOUNDBOARD_REMOVED, sorted(remaining))
 
 
 def natural_key(text: str) -> list[object]:
